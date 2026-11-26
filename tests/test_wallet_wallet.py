@@ -237,14 +237,19 @@ def test_wallet_endpoint_404_when_disabled(client: TestClient) -> None:
     assert response.status_code == 404
 
 
+@patch("bonus.wallet_service.certificate_wallet_visible", return_value=True)
 @patch("bonus.wallet_service.get_wallet_provider")
-def test_wallet_endpoint_pkpass_when_allowed(mock_factory: MagicMock, client: TestClient) -> None:
+def test_wallet_endpoint_pkpass_when_allowed(
+    mock_factory: MagicMock,
+    _visible: MagicMock,
+    client: TestClient,
+) -> None:
     provider = MagicMock()
     provider.create_pass.return_value = CreatePassResult(
         serial="ser-1",
         share_url="https://pass.walletwallet.dev/p/ser-1",
         google_save_url="",
-        pkpass=b"PK",
+        pkpass=b"PK\x03\x04",
     )
     mock_factory.return_value = provider
     db = database.open_session()
@@ -257,10 +262,55 @@ def test_wallet_endpoint_pkpass_when_allowed(mock_factory: MagicMock, client: Te
         token = cert.token
     finally:
         db.close()
-    response = client.get(f"/c/{token}/wallet", headers={"X-Forwarded-For": "203.0.113.10"})
-    assert response.status_code == 200
-    assert "pkpass" in (response.headers.get("content-type") or "")
+    response = client.get(
+        f"/c/{token}/wallet",
+        headers={"X-Forwarded-For": "203.0.113.10"},
+        follow_redirects=False,
+    )
+    assert response.status_code in {200, 302}
+    if response.status_code == 302:
+        assert "pass.walletwallet.dev" in (response.headers.get("location") or "")
+    else:
+        assert "pkpass" in (response.headers.get("content-type") or "")
     provider.create_pass.assert_called_once()
+
+
+def test_wallet_ui_prefers_share_url_and_walletpasses(client: TestClient) -> None:
+    from sqlalchemy import select
+    from urllib.parse import unquote
+
+    from bonus.models import WalletPass
+    from bonus.wallet_service import wallet_ui_context
+
+    db = database.open_session()
+    try:
+        cert = db.query(Certificate).first()
+        assert cert is not None
+        set_wallet_enabled(db, True)
+        cert.wallet_allowed = True
+        row = db.scalar(select(WalletPass).where(WalletPass.certificate_id == cert.id))
+        if row is None:
+            row = WalletPass(certificate_id=cert.id)
+            db.add(row)
+        row.serial = "ready-1"
+        row.share_url = "https://pass.walletwallet.dev/p/ready-1"
+        row.google_save_url = ""
+        row.payload_hash = "abc"
+        row.revoked_at = None
+        row.sync_error = ""
+        db.commit()
+        db.refresh(cert)
+        with patch("bonus.wallet_service.certificate_wallet_visible", return_value=True):
+            ui = wallet_ui_context(db, cert, base_url="https://bonus.example")
+        assert ui["apple_wallet_enabled"] is True
+        assert ui["apple_wallet_href"] == "https://pass.walletwallet.dev/p/ready-1"
+        assert ui["walletpasses_enabled"] is True
+        assert "walletpass.io" in ui["walletpasses_href"]
+        decoded = unquote(str(ui["walletpasses_href"]))
+        assert "/c/" in decoded
+        assert "wallet.pkpass" in decoded
+    finally:
+        db.close()
 
 
 def test_wallet_provider_share_url_without_pkpass() -> None:

@@ -61,14 +61,25 @@
 {% endif %}
 {% endblock %}
 {% block scripts %}
-{% if not card_is_expired and apple_wallet_enabled|default(false) %}
+{% if not card_is_expired and (apple_wallet_enabled|default(false) or walletpasses_enabled|default(false)) %}
 <script>
 (function () {
   var box = document.getElementById("wallet-actions");
   if (!box) return;
   var ua = navigator.userAgent || "";
   var ios = /iP(hone|od|ad)/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  if (ios) box.hidden = false;
+  var android = /Android/i.test(ua);
+  var apple = box.querySelector(".apple-wallet-btn");
+  var passes = box.querySelector(".walletpasses-btn");
+  if (ios) {
+    box.hidden = false;
+    if (passes) passes.hidden = true;
+  } else if (android) {
+    box.hidden = false;
+    if (apple) apple.hidden = true;
+  } else {
+    box.hidden = false;
+  }
 })();
 </script>
 {% endif %}

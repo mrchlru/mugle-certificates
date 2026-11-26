@@ -9,10 +9,19 @@ from sqlalchemy.orm import joinedload
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
-from bonus.apple_wallet import apple_wallet_enabled, build_pkpass
+from bonus.apple_wallet import (
+    apple_wallet_enabled,
+    build_pkpass,
+    pkpass_download_url,
+    walletpasses_url,
+)
 from bonus.app_settings import certificate_shows_wallet_buttons
 from bonus.security import client_ip
-from bonus.wallet_service import serve_wallet_pass, wallet_ui_context
+from bonus.wallet_service import (
+    serve_cached_or_fresh_pkpass,
+    serve_wallet_pass,
+    wallet_ui_context,
+)
 from bonus.db import get_db
 from bonus.http import public_base, render, require, templates
 from bonus.models import Certificate, CertificateStatus, Role, User
@@ -37,21 +46,25 @@ def _card_page_extras() -> dict:
 
 
 def _wallet_ui(db: Session, certificate: Certificate, base: str) -> dict:
-    """Кнопка Apple Wallet (WalletWallet) или legacy local pkpass."""
-    pilot = wallet_ui_context(db, certificate)
+    """Кнопка Apple Wallet (WalletWallet) или legacy local pkpass + Wallet Passes."""
+    pilot = wallet_ui_context(db, certificate, base_url=base)
     if pilot.get("apple_wallet_enabled"):
+        from bonus.wallet_queue import enqueue_wallet_update
+
+        enqueue_wallet_update(db, certificate.id)
         return pilot
     if not certificate_shows_wallet_buttons(db, certificate):
         return _empty_wallet_ui()
     if not apple_wallet_enabled():
         return _empty_wallet_ui()
+    pkpass_url = pkpass_download_url(certificate, base)
     return {
         "apple_wallet_enabled": True,
         "apple_wallet_href": f"/c/{certificate.token}/apple-wallet.pkpass",
         "wallet_show_balance_on_pass": False,
         "wallet_hint": "",
-        "walletpasses_enabled": False,
-        "walletpasses_href": "",
+        "walletpasses_enabled": bool(pkpass_url),
+        "walletpasses_href": walletpasses_url(pkpass_url) if pkpass_url else "",
     }
 
 
@@ -245,6 +258,34 @@ def public_wallet_pass(token: str, request: Request, db: Session = Depends(get_d
         getattr(response, "status_code", 0),
     )
     return response
+
+
+@router.get("/c/{token}/wallet.pkpass")
+def public_wallet_pkpass_file(token: str, request: Request, db: Session = Depends(get_db)):
+    """Прямой .pkpass для Wallet Passes (Android) и запасной скачки."""
+    found = find_certificate(db, token)
+    if found is None:
+        return Response(status_code=404)
+    certificate = db.scalar(
+        select(Certificate)
+        .where(Certificate.id == found.id)
+        .options(joinedload(Certificate.holder), joinedload(Certificate.segment))
+    )
+    if certificate is None:
+        return Response(status_code=404)
+    base = public_base(request)
+    try:
+        return serve_cached_or_fresh_pkpass(db, certificate, base_url=base)
+    except Exception:
+        logger.exception(
+            "GET /c/*/wallet.pkpass unhandled cert=%s",
+            certificate.public_number or certificate.id,
+        )
+        return Response(
+            content="Не получилось подготовить карту, попробуйте позже",
+            status_code=503,
+            media_type="text/plain; charset=utf-8",
+        )
 
 
 def _parse_before(raw: str) -> int | None:

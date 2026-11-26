@@ -9,3 +9,4 @@ data/*.db-*
 data/CREDENTIALS.txt
 data/uploads/*
 !data/uploads/.gitkeep
+data/wallet_pkpass/

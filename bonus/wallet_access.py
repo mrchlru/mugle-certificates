@@ -17,7 +17,7 @@ def set_wallet_allowed(
     allowed: bool,
     actor: User,
 ) -> None:
-    """Включает или выключает wallet_allowed; при снятии — revoke pass."""
+    """Включает или выключает wallet_allowed; при выдаче — фон. выпуск pass."""
     previous = bool(getattr(certificate, "wallet_allowed", False))
     if previous == allowed:
         return
@@ -26,6 +26,10 @@ def set_wallet_allowed(
     db.refresh(certificate)
     if not allowed:
         revoke_wallet_pass(db, certificate)
+    else:
+        from bonus.wallet_queue import enqueue_wallet_update
+
+        enqueue_wallet_update(db, certificate.id)
     action = AuditAction.wallet_access_grant if allowed else AuditAction.wallet_access_revoke
     write_audit(
         db,

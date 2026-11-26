@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import func, select
@@ -14,6 +15,7 @@ from sqlalchemy.orm import Session
 from bonus.audit import write_audit
 from bonus.config import get_settings
 from bonus.models import AuditAction, Certificate, CertificateStatus, WalletFetchLog, WalletPass
+from bonus.wallet_cache import delete_cached_pkpass, load_cached_pkpass, save_cached_pkpass
 from bonus.wallet_provider import (
     CreatePassResult,
     WalletProviderError,
@@ -28,6 +30,7 @@ logger = logging.getLogger("bonus.wallet_service")
 
 USER_ERROR = "Не получилось подготовить карту, попробуйте позже"
 PKPASS_NAME = "teams-bonus.pkpass"
+WALLETPASSES_IMPORT = "https://walletpass.io"
 
 
 def certificate_wallet_visible(db: Session, certificate: Certificate) -> bool:
@@ -43,8 +46,40 @@ def certificate_wallet_visible(db: Session, certificate: Certificate) -> bool:
     return True
 
 
-def wallet_ui_context(db: Session, certificate: Certificate) -> dict[str, str | bool]:
-    """Контекст шаблона public_card: только новый WalletWallet-пилот."""
+def active_wallet_pass(db: Session, certificate_id: int) -> WalletPass | None:
+    """Активная запись pass без revoke."""
+    row = db.scalar(select(WalletPass).where(WalletPass.certificate_id == certificate_id))
+    if row is None or row.revoked_at is not None:
+        return None
+    if not (row.share_url or "").strip() and not (row.serial or "").strip():
+        return None
+    return row
+
+
+def wallet_pkpass_url(certificate: Certificate, base_url: str) -> str:
+    """HTTPS URL .pkpass для Wallet Passes и прямой скачки."""
+    root = (base_url or get_settings().app_public_url or "").strip().rstrip("/")
+    token = (certificate.token or "").strip()
+    if not root or not token:
+        return ""
+    return f"{root}/c/{token}/wallet.pkpass"
+
+
+def walletpasses_install_url(pkpass_absolute_url: str) -> str:
+    """Ссылка badge Wallet Passes (Android)."""
+    cleaned = (pkpass_absolute_url or "").strip()
+    if not cleaned:
+        return ""
+    return f"{WALLETPASSES_IMPORT}?u={quote(cleaned, safe='')}"
+
+
+def wallet_ui_context(
+    db: Session,
+    certificate: Certificate,
+    *,
+    base_url: str = "",
+) -> dict[str, str | bool]:
+    """Контекст шаблона public_card: готовый shareUrl / Wallet Passes."""
     if not certificate_wallet_visible(db, certificate):
         return {
             "apple_wallet_enabled": False,
@@ -58,14 +93,108 @@ def wallet_ui_context(db: Session, certificate: Certificate) -> dict[str, str | 
     hint = ""
     if not show_bal:
         hint = "Карта сохранится в Wallet. Баланс смотрите в приложении."
+    row = active_wallet_pass(db, certificate.id)
+    share = (row.share_url if row is not None else "") or ""
+    share = share.strip()
+    apple_href = share if share else f"/c/{certificate.token}/wallet"
+    pkpass_abs = wallet_pkpass_url(certificate, base_url)
+    passes_href = walletpasses_install_url(pkpass_abs)
     return {
         "apple_wallet_enabled": True,
-        "apple_wallet_href": f"/c/{certificate.token}/wallet",
+        "apple_wallet_href": apple_href,
         "wallet_show_balance_on_pass": show_bal,
         "wallet_hint": hint,
-        "walletpasses_enabled": False,
-        "walletpasses_href": "",
+        "walletpasses_enabled": bool(passes_href),
+        "walletpasses_href": passes_href,
     }
+
+
+def ensure_wallet_pass(
+    db: Session,
+    certificate: Certificate,
+    *,
+    base_url: str,
+) -> WalletPass | None:
+    """Создаёт pass заранее, если ещё нет. Не бросает наружу ошибки API."""
+    if not certificate_wallet_visible(db, certificate):
+        return None
+    existing = active_wallet_pass(db, certificate.id)
+    if existing is not None:
+        return existing
+    if not wallet_provider_ready():
+        return None
+    show_bal = app_settings_module.wallet_show_balance(db)
+    notify = app_settings_module.wallet_notify_on_change(db)
+    try:
+        created = get_wallet_provider().create_pass(
+            db,
+            certificate,
+            certificate.holder,
+            base_url=base_url,
+            show_balance=show_bal,
+            notify_on_change=notify,
+        )
+    except WalletProviderError as exc:
+        logger.warning(
+            "Wallet ensure failed cert=%s http=%s",
+            certificate.public_number or certificate.id,
+            exc.status_code,
+        )
+        return None
+    try:
+        _store_wallet_pass_row(db, certificate.id, created)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return active_wallet_pass(db, certificate.id)
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception(
+            "Wallet ensure DB save failed cert=%s",
+            certificate.public_number or certificate.id,
+        )
+        return None
+    if created.pkpass:
+        save_cached_pkpass(certificate.id, created.pkpass)
+    logger.info(
+        "Wallet pass ensured cert=%s serial_len=%s",
+        certificate.public_number or certificate.id,
+        len(created.serial or ""),
+    )
+    return active_wallet_pass(db, certificate.id)
+
+
+def serve_cached_or_fresh_pkpass(
+    db: Session,
+    certificate: Certificate,
+    *,
+    base_url: str,
+) -> Response:
+    """Отдаёт .pkpass из кэша или выпускает pass и отдаёт файл."""
+    if not certificate_wallet_visible(db, certificate):
+        return Response(status_code=404)
+    cached = load_cached_pkpass(certificate.id)
+    if cached:
+        return Response(
+            content=cached,
+            media_type="application/vnd.apple.pkpass",
+            headers={"Content-Disposition": f'attachment; filename="{PKPASS_NAME}"'},
+        )
+    row = ensure_wallet_pass(db, certificate, base_url=base_url)
+    cached = load_cached_pkpass(certificate.id)
+    if cached:
+        return Response(
+            content=cached,
+            media_type="application/vnd.apple.pkpass",
+            headers={"Content-Disposition": f'attachment; filename="{PKPASS_NAME}"'},
+        )
+    if row is not None and (row.share_url or "").strip():
+        return RedirectResponse((row.share_url or "").strip(), status_code=302)
+    return Response(
+        content=USER_ERROR,
+        status_code=503,
+        media_type="text/plain; charset=utf-8",
+    )
 
 
 def serve_wallet_pass(
@@ -76,7 +205,7 @@ def serve_wallet_pass(
     client_key: str,
     actor_id: int | None = None,
 ) -> Response | RedirectResponse:
-    """GET /c/{token}/wallet — pkpass, редирект или ошибка."""
+    """GET /c/{token}/wallet — готовый shareUrl / pkpass, иначе выпуск."""
     if not certificate_wallet_visible(db, certificate):
         return Response(status_code=404)
     if not _rate_limit_allows(db, certificate.id, client_key):
@@ -90,153 +219,44 @@ def serve_wallet_pass(
             status_code=429,
             media_type="text/plain; charset=utf-8",
         )
-    row = db.scalar(select(WalletPass).where(WalletPass.certificate_id == certificate.id))
-    if row is not None and row.revoked_at is not None:
-        row = None
-    if row is not None and not (row.share_url or "").strip():
-        db.delete(row)
-        db.commit()
-        row = None
+    row = active_wallet_pass(db, certificate.id)
     if row is not None:
         share = (row.share_url or "").strip()
         if share:
             _audit_issue(db, certificate, "redirect", actor_id)
             _rate_limit_record(db, certificate.id, client_key)
             return RedirectResponse(share, status_code=302)
-        return Response(
-            content=USER_ERROR,
-            status_code=503,
-            media_type="text/plain; charset=utf-8",
-        )
-    if not wallet_provider_ready():
-        logger.warning(
-            "Wallet issue skipped: WALLETWALLET_API_KEY not set (cert %s)",
-            certificate.public_number or certificate.id,
-        )
-        return Response(
-            content=USER_ERROR,
-            status_code=503,
-            media_type="text/plain; charset=utf-8",
-        )
-    show_bal = app_settings_module.wallet_show_balance(db)
-    notify = app_settings_module.wallet_notify_on_change(db)
-    holder = certificate.holder
-    provider = get_wallet_provider()
-    try:
-        created = provider.create_pass(
-            db,
-            certificate,
-            holder,
-            base_url=base_url,
-            show_balance=show_bal,
-            notify_on_change=notify,
-        )
-        share = (created.share_url or "").strip()
-        if not created.pkpass and share:
-            try:
-                _store_wallet_pass_row(db, certificate.id, created)
-                db.commit()
-            except SQLAlchemyError:
-                db.rollback()
-            _audit_issue(db, certificate, "redirect", actor_id)
+        cached = load_cached_pkpass(certificate.id)
+        if cached:
+            _audit_issue(db, certificate, "cached-pkpass", actor_id)
+            _rate_limit_record(db, certificate.id, client_key)
+            return Response(
+                content=cached,
+                media_type="application/vnd.apple.pkpass",
+                headers={"Content-Disposition": f'attachment; filename="{PKPASS_NAME}"'},
+            )
+    row = ensure_wallet_pass(db, certificate, base_url=base_url)
+    if row is not None:
+        share = (row.share_url or "").strip()
+        if share:
+            _audit_issue(db, certificate, "created-redirect", actor_id)
             _rate_limit_record(db, certificate.id, client_key)
             return RedirectResponse(share, status_code=302)
-        now = _utcnow()
-        try:
-            _store_wallet_pass_row(db, certificate.id, created, now=now)
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            row = db.scalar(
-                select(WalletPass).where(WalletPass.certificate_id == certificate.id)
-            )
-            existing_share = (row.share_url if row else "") or ""
-            if existing_share.strip():
-                _audit_issue(db, certificate, "redirect", actor_id)
-                _rate_limit_record(db, certificate.id, client_key)
-                return RedirectResponse(existing_share.strip(), status_code=302)
-            logger.warning(
-                "Wallet pass row conflict cert=%s",
-                certificate.public_number or certificate.id,
-            )
+        cached = load_cached_pkpass(certificate.id)
+        if cached:
+            _audit_issue(db, certificate, "created-pkpass", actor_id)
+            _rate_limit_record(db, certificate.id, client_key)
             return Response(
-                content=USER_ERROR,
-                status_code=503,
-                media_type="text/plain; charset=utf-8",
+                content=cached,
+                media_type="application/vnd.apple.pkpass",
+                headers={"Content-Disposition": f'attachment; filename="{PKPASS_NAME}"'},
             )
-        except SQLAlchemyError as exc:
-            db.rollback()
-            logger.exception(
-                "Wallet pass DB save failed cert=%s: %s",
-                certificate.public_number or certificate.id,
-                type(exc).__name__,
-            )
-            if created.pkpass:
-                return Response(
-                    content=created.pkpass,
-                    media_type="application/vnd.apple.pkpass",
-                    headers={
-                        "Content-Disposition": f'attachment; filename="{PKPASS_NAME}"',
-                    },
-                )
-            if share:
-                return RedirectResponse(share, status_code=302)
-            return Response(
-                content=USER_ERROR,
-                status_code=503,
-                media_type="text/plain; charset=utf-8",
-            )
-        _audit_issue(db, certificate, "created", actor_id)
-        _rate_limit_record(db, certificate.id, client_key)
-        logger.info(
-            "Wallet pass created cert=%s serial_len=%s pkpass_bytes=%s",
-            certificate.public_number or certificate.id,
-            len(created.serial or ""),
-            len(created.pkpass),
-        )
-        return Response(
-            content=created.pkpass,
-            media_type="application/vnd.apple.pkpass",
-            headers={
-                "Content-Disposition": f'attachment; filename="{PKPASS_NAME}"',
-            },
-        )
-    except WalletProviderError as exc:
-        if exc.quota_exceeded:
-            app_settings_module.pause_wallet_provider(db, hours=1)
-            write_audit(
-                db,
-                actor=None,
-                action=AuditAction.wallet_provider_quota,
-                summary="WalletWallet: исчерпана квота",
-                target_type="app_settings",
-                target_id=1,
-                detail="Кнопка Wallet приостановлена на 1 час",
-            )
-        logger.warning(
-            "Wallet issue failed cert=%s http=%s quota=%s",
-            certificate.public_number or certificate.id,
-            exc.status_code,
-            exc.quota_exceeded,
-        )
-        _audit_issue(
-            db,
-            certificate,
-            _wallet_issue_error_detail(exc),
-            actor_id,
-        )
-        if exc.status_code == 429:
-            return Response(
-                content=USER_ERROR,
-                status_code=429,
-                media_type="text/plain; charset=utf-8",
-            )
-        return Response(
-            content=USER_ERROR,
-            status_code=503,
-            media_type="text/plain; charset=utf-8",
-        )
-    return Response(status_code=404)
+    _audit_issue(db, certificate, "error ensure-failed", actor_id)
+    return Response(
+        content=USER_ERROR,
+        status_code=503,
+        media_type="text/plain; charset=utf-8",
+    )
 
 
 def revoke_wallet_pass(db: Session, certificate: Certificate) -> None:
@@ -253,6 +273,7 @@ def revoke_wallet_pass(db: Session, certificate: Certificate) -> None:
     row.revoked_at = _utcnow()
     row.sync_error = ""
     db.commit()
+    delete_cached_pkpass(certificate.id)
 
 
 def _unavailable(certificate: Certificate) -> bool:
@@ -325,7 +346,7 @@ def _store_wallet_pass_row(
     *,
     now: datetime | None = None,
 ) -> None:
-    """Сохраняет pass в wallet_passes с обрезкой под VARCHAR."""
+    """Сохраняет pass в wallet_passes с обрезкой под VARCHAR и кэширует pkpass."""
     stamp = now or _utcnow()
     db.add(
         WalletPass(
@@ -339,6 +360,8 @@ def _store_wallet_pass_row(
             payload_hash=(created.payload_hash or "")[:64],
         )
     )
+    if created.pkpass:
+        save_cached_pkpass(certificate_id, created.pkpass)
 
 
 def _hash_client(client_key: str) -> str:

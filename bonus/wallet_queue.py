@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from bonus import app_settings as app_settings_module
 from bonus.db import open_session
-from bonus.models import Certificate, WalletPass, WalletSyncJob
+from bonus.models import Certificate, WalletSyncJob
 from bonus.wallet_provider import WalletProviderError, get_wallet_provider
 
 logger = logging.getLogger("bonus.wallet_queue")
@@ -22,23 +22,13 @@ _SLEEP_ON_ERROR_SEC = 25.0
 
 
 def enqueue_wallet_update(db: Session, certificate_id: int) -> None:
-    """Ставит карту в очередь PUT при wallet_allowed и активном pass."""
+    """Ставит карту в очередь: выпуск pass если нет, иначе PUT обновление."""
     if not certificate_id:
         return
     if not app_settings_module.wallet_enabled(db):
         return
     cert = db.get(Certificate, certificate_id)
     if cert is None or not app_settings_module.certificate_wallet_allowed(cert):
-        return
-    has_pass = db.scalar(
-        select(WalletPass.id)
-        .where(
-            WalletPass.certificate_id == certificate_id,
-            WalletPass.revoked_at.is_(None),
-        )
-        .limit(1)
-    )
-    if has_pass is None:
         return
     job = db.scalar(select(WalletSyncJob).where(WalletSyncJob.certificate_id == certificate_id))
     now = _utcnow()
@@ -118,23 +108,34 @@ def _run_one_job() -> bool:
             job.updated_at = _utcnow()
             db.commit()
             return True
-        pass_row = db.scalar(
-            select(WalletPass).where(
-                WalletPass.certificate_id == certificate.id,
-                WalletPass.revoked_at.is_(None),
-            )
-        )
+        from bonus.config import get_settings
+        from bonus.wallet_service import active_wallet_pass, ensure_wallet_pass
+
+        base_url = (get_settings().app_public_url or "").strip()
+        pass_row = active_wallet_pass(db, certificate.id)
         if pass_row is None or not (pass_row.serial or "").strip():
-            job.status = "done"
+            job.status = "running"
+            job.updated_at = _utcnow()
+            db.commit()
+            created = ensure_wallet_pass(db, certificate, base_url=base_url)
+            job = db.get(WalletSyncJob, job.id)
+            if job is None:
+                return True
+            if created is not None and (created.serial or "").strip():
+                job.status = "done"
+                job.last_error = ""
+                job.updated_at = _utcnow()
+                db.commit()
+                return True
+            job.attempts += 1
+            job.last_error = "ensure failed"
+            job.status = "pending" if job.attempts < _MAX_ATTEMPTS else "error"
             job.updated_at = _utcnow()
             db.commit()
             return True
         job.status = "running"
         job.updated_at = _utcnow()
         db.commit()
-        from bonus.config import get_settings
-
-        base_url = (get_settings().app_public_url or "").strip()
         show_bal = app_settings_module.wallet_show_balance(db)
         notify = app_settings_module.wallet_notify_on_change(db)
         provider = get_wallet_provider()
