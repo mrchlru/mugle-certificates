@@ -50,9 +50,9 @@ def build_addpass_body(
         "backgroundColor": _hex_color(ctx.color, fallback="#00A8A8"),
         "foregroundColor": "#FFFFFF",
         "labelColor": "#C8C8C8",
-        # Code128 AddPass не принимает; message/altText — как на эталоне (с дефисами).
+        # Code128 как у WalletWallet: message/altText — short_code с дефисами.
         "barcode": {
-            "format": "pdf417",
+            "format": "code128",
             "message": code_label[:256],
             "altText": code_label[:30],
             "label": code_label[:30],
