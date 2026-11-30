@@ -118,13 +118,19 @@ def ensure_wallet_pass(
     """Создаёт pass заранее, если ещё нет. Не бросает наружу ошибки API."""
     if not certificate_wallet_visible(db, certificate):
         return None
-    existing = active_wallet_pass(db, certificate.id)
-    if existing is not None:
-        return existing
     if not wallet_provider_ready(db=db):
         return None
     show_bal = app_settings_module.wallet_show_balance(db)
     notify = app_settings_module.wallet_notify_on_change(db)
+    existing = active_wallet_pass(db, certificate.id)
+    if existing is not None and not _should_rebuild_wallet_pass(
+        db,
+        certificate,
+        existing,
+        base_url=base_url,
+        show_balance=show_bal,
+    ):
+        return existing
     try:
         created = get_wallet_provider(db=db).create_pass(
             db,
@@ -339,6 +345,35 @@ def _use_ip_rate_limit(client_key: str) -> bool:
     return True
 
 
+def _should_rebuild_wallet_pass(
+    db: Session,
+    certificate: Certificate,
+    existing: WalletPass,
+    *,
+    base_url: str,
+    show_balance: bool,
+) -> bool:
+    """AddPass: перевыпуск при смене макета/хэша или без файла в кэше."""
+    from bonus.wallet_sources import WalletSource, resolve_active_wallet_source
+
+    if resolve_active_wallet_source(db) is not WalletSource.addpass:
+        return False
+    if not load_cached_pkpass(certificate.id):
+        return True
+    from bonus.addpass_payload import build_addpass_body
+    from bonus.wallet_payload import wallet_body_fingerprint
+
+    body = build_addpass_body(
+        db,
+        certificate,
+        certificate.holder,
+        show_balance=show_balance,
+        base_url=base_url,
+    )
+    new_hash = wallet_body_fingerprint(body)
+    return (existing.payload_hash or "") != new_hash
+
+
 def _store_wallet_pass_row(
     db: Session,
     certificate_id: int,
@@ -346,20 +381,19 @@ def _store_wallet_pass_row(
     *,
     now: datetime | None = None,
 ) -> None:
-    """Сохраняет pass в wallet_passes с обрезкой под VARCHAR и кэширует pkpass."""
+    """Сохраняет или обновляет pass в wallet_passes и кэширует pkpass."""
     stamp = now or _utcnow()
-    db.add(
-        WalletPass(
-            certificate_id=certificate_id,
-            serial=(created.serial or "")[:80],
-            share_url=(created.share_url or "")[:500],
-            google_save_url=(created.google_save_url or "")[:500],
-            created_at=stamp,
-            last_pushed_at=stamp,
-            sync_error="",
-            payload_hash=(created.payload_hash or "")[:64],
-        )
-    )
+    row = db.scalar(select(WalletPass).where(WalletPass.certificate_id == certificate_id))
+    if row is None:
+        row = WalletPass(certificate_id=certificate_id, created_at=stamp)
+        db.add(row)
+    row.serial = (created.serial or "")[:80]
+    row.share_url = (created.share_url or "")[:500]
+    row.google_save_url = (created.google_save_url or "")[:500]
+    row.last_pushed_at = stamp
+    row.revoked_at = None
+    row.sync_error = ""
+    row.payload_hash = (created.payload_hash or "")[:64]
     if created.pkpass:
         save_cached_pkpass(certificate_id, created.pkpass)
 

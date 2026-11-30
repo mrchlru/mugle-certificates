@@ -36,11 +36,17 @@ class AddPassProvider:
         show_balance: bool,
         notify_on_change: bool,
     ) -> CreatePassResult:
-        del base_url, notify_on_change
+        del notify_on_change
         api_key = addpass_api_key(self._settings)
         if not api_key:
             raise WalletProviderError(USER_ERROR, status_code=401)
-        body = build_addpass_body(db, certificate, holder, show_balance=show_balance)
+        body = build_addpass_body(
+            db,
+            certificate,
+            holder,
+            show_balance=show_balance,
+            base_url=base_url,
+        )
         payload_hash = wallet_body_fingerprint(body)
         pkpass = _generate_pkpass(api_key, body)
         serial = f"addpass-{certificate.id}-{payload_hash[:12]}"
@@ -65,8 +71,14 @@ class AddPassProvider:
         payload_hash: str = "",
     ) -> tuple[bool, str]:
         """AddPass не обновляет уже установленные pass — только локальный хэш."""
-        del serial, base_url, notify_on_change
-        body = build_addpass_body(db, certificate, holder, show_balance=show_balance)
+        del serial, notify_on_change
+        body = build_addpass_body(
+            db,
+            certificate,
+            holder,
+            show_balance=show_balance,
+            base_url=base_url,
+        )
         new_hash = wallet_body_fingerprint(body)
         if payload_hash and payload_hash == new_hash:
             return False, new_hash

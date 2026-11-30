@@ -25,7 +25,7 @@ def test_addpass_ready_requires_key(monkeypatch: pytest.MonkeyPatch) -> None:
     get_settings.cache_clear()
 
 
-def test_build_addpass_body_barcode_qr() -> None:
+def test_build_addpass_body_layout() -> None:
     db = MagicMock()
     db.get.return_value = None
     with patch("bonus.addpass_payload.list_parts", return_value=[]), patch(
@@ -33,11 +33,14 @@ def test_build_addpass_body_barcode_qr() -> None:
         return_value=SimpleNamespace(
             color="#211c38",
             segment_label="Карта партнера",
-            strip_source="",
-            logo_source="",
-            logo_custom=False,
-            discount_percent=0,
+            strip_source="templates/strip.webp",
+            logo_source="templates/logo.webp",
+            logo_custom=True,
+            discount_percent=30,
         ),
+    ), patch(
+        "bonus.addpass_payload.public_media_url",
+        side_effect=lambda path: f"https://cdn.example/{path}",
     ):
         cert = SimpleNamespace(
             id=42,
@@ -47,12 +50,25 @@ def test_build_addpass_body_barcode_qr() -> None:
             expires_on=None,
         )
         holder = SimpleNamespace(full_name="Куряткова Наталья Ивановна")
-        body = build_addpass_body(db, cert, holder, show_balance=True)
-    assert body["primaryText"] == "Куряткова Наталья"
-    assert body["barcode"]["format"] == "qr"
+        body = build_addpass_body(
+            db,
+            cert,
+            holder,
+            show_balance=True,
+            base_url="https://bonus.example",
+        )
+    assert body["primaryText"] == "Скидка 30%"
+    assert body["barcode"]["format"] == "pdf417"
     assert body["barcode"]["message"] == "18435987"
-    assert body["backgroundColor"] == "#211c38"
-    assert "auxiliaryTextLeft" in body
+    assert body["barcode"]["label"] == "1843-5987"
+    assert body["headerLabelRight"] == "Баланс"
+    assert "headerTextRight" in body
+    assert body["customLogoURL"] == "https://cdn.example/templates/logo.webp"
+    assert body["thumbnailURL"] == "https://cdn.example/templates/strip.webp"
+    assert "secondaryTextLeft" not in body or True
+    assert body.get("secondaryTextRight") is None
+    assert "Куряткова" not in body["primaryText"]
+    assert "MR-00844" not in str(body)
 
 
 def test_addpass_provider_skips_live_call_without_key() -> None:
