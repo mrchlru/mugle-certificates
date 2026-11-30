@@ -10,7 +10,7 @@ from bonus.config import get_settings
 from bonus.models import Certificate, User
 from bonus.parts import list_parts
 from bonus.pkpass_images import pkpass_organization_name
-from bonus.values import format_short_code, format_wallet_balance_rubles
+from bonus.values import format_wallet_balance_rubles
 from bonus.wallet_context import resolve_wallet_card_context, wallet_holder_display_name
 
 _PRIMARY_MAX = 36
