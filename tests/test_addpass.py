@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -9,8 +10,9 @@ import pytest
 
 from bonus.addpass_payload import build_addpass_body
 from bonus.addpass_provider import AddPassProvider, addpass_ready
-from bonus.app_settings import set_wallet_generators, wallet_feature_enabled
+from bonus.app_settings import wallet_feature_enabled
 from bonus.config import Settings, get_settings
+from bonus.pkpass_fields import WALLET_API_LOGO_TEXT
 from bonus.wallet_provider import CreatePassResult, WalletProviderError, get_wallet_provider
 from bonus.wallet_sources import WalletSource, resolve_active_wallet_source
 
@@ -25,13 +27,14 @@ def test_addpass_ready_requires_key(monkeypatch: pytest.MonkeyPatch) -> None:
     get_settings.cache_clear()
 
 
-def test_build_addpass_body_layout() -> None:
+def test_build_addpass_body_matches_walletwallet_face() -> None:
     db = MagicMock()
     db.get.return_value = None
+    template = SimpleNamespace(hide_holder=False)
     with patch("bonus.addpass_payload.list_parts", return_value=[]), patch(
         "bonus.addpass_payload.resolve_wallet_card_context",
         return_value=SimpleNamespace(
-            color="#211c38",
+            color="#731306",
             segment_label="Карта партнера",
             strip_source="templates/strip.webp",
             logo_source="templates/logo.webp",
@@ -41,15 +44,22 @@ def test_build_addpass_body_layout() -> None:
     ), patch(
         "bonus.addpass_payload.public_media_url",
         side_effect=lambda path: f"https://cdn.example/{path}",
+    ), patch(
+        "bonus.addpass_payload.wallet_date_layout",
+        return_value="owner_label",
     ):
         cert = SimpleNamespace(
             id=42,
-            public_number="MR-00844",
-            short_code="18435987",
-            balance=65000,
-            expires_on=None,
+            public_number="MR-00011",
+            short_code="38912271",
+            balance=1_000_000,
+            expires_on=date(2028, 12, 10),
+            discount_percent=30,
+            template=template,
+            company="ООО",
+            note="",
         )
-        holder = SimpleNamespace(full_name="Куряткова Наталья Ивановна")
+        holder = SimpleNamespace(full_name="Марков Роман Иванович")
         body = build_addpass_body(
             db,
             cert,
@@ -57,18 +67,22 @@ def test_build_addpass_body_layout() -> None:
             show_balance=True,
             base_url="https://bonus.example",
         )
-    assert body["primaryText"] == "Скидка 30%"
-    assert body["barcode"]["format"] == "pdf417"
-    assert body["barcode"]["message"] == "18435987"
-    assert body["barcode"]["label"] == "1843-5987"
+    assert body["primaryText"] == "Бонус"
+    assert body["logoText"] == WALLET_API_LOGO_TEXT
+    assert body["description"] == "Бонус"
     assert body["headerLabelRight"] == "Баланс"
-    assert "headerTextRight" in body
+    assert body["headerTextRight"]
+    assert body["secondaryLabelLeft"].startswith("Владелец")
+    assert body["secondaryTextLeft"] == "Марков Роман"
+    assert body["secondaryLabelRight"] == "Скидка"
+    assert body["secondaryTextRight"] == "30%"
+    assert body["barcode"]["format"] == "pdf417"
+    assert body["barcode"]["message"] == "3891-2271"
+    assert body["barcode"]["altText"] == "3891-2271"
     assert body["customLogoURL"] == "https://cdn.example/templates/logo.webp"
     assert body["thumbnailURL"] == "https://cdn.example/templates/strip.webp"
-    assert "secondaryTextLeft" not in body or True
-    assert body.get("secondaryTextRight") is None
-    assert "Куряткова" not in body["primaryText"]
-    assert "MR-00844" not in str(body)
+    assert "MR-00011" not in body["primaryText"]
+    assert body.get("secondaryTextRight") != "Карта партнера"
 
 
 def test_addpass_provider_skips_live_call_without_key() -> None:

@@ -1,4 +1,4 @@
-"""JSON-тело для AddPass generate API."""
+"""JSON-тело для AddPass generate API (максимально близко к эталону WalletWallet)."""
 
 from __future__ import annotations
 
@@ -9,12 +9,17 @@ from sqlalchemy.orm import Session
 from bonus.config import get_settings
 from bonus.models import Certificate, User
 from bonus.parts import list_parts
+from bonus.pkpass_fields import (
+    WALLET_API_LOGO_TEXT,
+    owner_field_label,
+    template_hides_holder,
+    wallet_date_layout,
+)
 from bonus.pkpass_images import pkpass_organization_name
 from bonus.storage import public_media_url
 from bonus.values import format_short_code, format_wallet_balance_rubles
-from bonus.wallet_context import resolve_wallet_card_context
+from bonus.wallet_context import resolve_wallet_card_context, wallet_holder_display_name
 
-_PRIMARY_MAX = 36
 _LOGO_TEXT_MAX = 23
 _HEADER_LABEL_MAX = 13
 _HEADER_TEXT_MAX = 12
@@ -30,23 +35,26 @@ def build_addpass_body(
     show_balance: bool,
     base_url: str = "",
 ) -> dict[str, Any]:
-    """Тело POST /generate: баланс справа сверху, баннер/лого, pdf417, скидка."""
-    del holder
+    """Поля как у storeCard WalletWallet, в рамках generic-API AddPass."""
     ctx = resolve_wallet_card_context(db, certificate)
     settings = get_settings()
-    logo_text = (pkpass_organization_name(settings) or "Teams Bonus")[:_LOGO_TEXT_MAX]
-    code_digits = _barcode_message(certificate)
-    code_label = format_short_code(certificate.short_code or "") or code_digits
+    date_layout = wallet_date_layout(settings)
+    code_label = format_short_code(certificate.short_code or "") or _barcode_digits(certificate)
+    discount = int(ctx.discount_percent or certificate.discount_percent or 0)
     body: dict[str, Any] = {
-        "primaryText": _primary_text(ctx.discount_percent, code_label),
-        "logoText": logo_text,
+        # AddPass требует primaryText; у WW hero — strip, скидка во secondary.
+        "primaryText": "Бонус",
+        # Как в WalletWallet: невидимый logoText, бренд только картинкой.
+        "logoText": WALLET_API_LOGO_TEXT[:_LOGO_TEXT_MAX],
+        "description": (settings.apple_pass_description or "Бонус")[:80],
         "backgroundColor": _hex_color(ctx.color, fallback="#00A8A8"),
         "foregroundColor": "#FFFFFF",
-        "labelColor": "#FFFFFF",
-        # AddPass не умеет Code128 — pdf417 ближе к «штрихкоду», цифры в label.
+        "labelColor": "#C8C8C8",
+        # Code128 AddPass не принимает; message/altText — как на эталоне (с дефисами).
         "barcode": {
             "format": "pdf417",
-            "message": code_digits[:256],
+            "message": code_label[:256],
+            "altText": code_label[:30],
             "label": code_label[:30],
         },
     }
@@ -55,9 +63,13 @@ def build_addpass_body(
         if rubles >= 0:
             body["headerLabelRight"] = "Баланс"[:_HEADER_LABEL_MAX]
             body["headerTextRight"] = format_wallet_balance_rubles(rubles)[:_HEADER_TEXT_MAX]
-    if certificate.expires_on is not None:
-        body["secondaryLabelLeft"] = "До"[:_LABEL_MAX]
-        body["secondaryTextLeft"] = certificate.expires_on.strftime("%d.%m.%Y")[:_SECONDARY_MAX]
+    _apply_secondary_fields(
+        body,
+        certificate,
+        holder,
+        discount=discount,
+        date_layout=date_layout,
+    )
     logo_url = _absolute_https_url(
         ctx.logo_source if ctx.logo_custom else "",
         base_url=base_url,
@@ -65,6 +77,7 @@ def build_addpass_body(
     )
     if logo_url:
         body["customLogoURL"] = logo_url
+    # У AddPass нет strip/storeCard — баннер уходит в thumbnail (квадрат справа).
     strip_url = _absolute_https_url(
         ctx.strip_source,
         base_url=base_url,
@@ -72,19 +85,88 @@ def build_addpass_body(
     )
     if strip_url:
         body["thumbnailURL"] = strip_url
+    back = _back_fields(db, certificate, holder, base_url=base_url, show_balance=show_balance)
+    if back:
+        body["backfields"] = back
     return body
 
 
-def _primary_text(discount_percent: int, code_label: str) -> str:
-    """Hero: скидка, иначе номер под штрихкодом (без MR- и без ФИО)."""
-    if discount_percent > 0:
-        return f"Скидка {int(discount_percent)}%"[:_PRIMARY_MAX]
-    cleaned = (code_label or "").strip() or "Бонус"
-    return cleaned[:_PRIMARY_MAX]
+def _apply_secondary_fields(
+    body: dict[str, Any],
+    certificate: Certificate,
+    holder: User | None,
+    *,
+    discount: int,
+    date_layout: str,
+) -> None:
+    """Как face_secondary у WW: владелец / скидка / срок — без MR и без типа."""
+    left_label = ""
+    left_value = ""
+    right_label = ""
+    right_value = ""
+    if not template_hides_holder(certificate):
+        owner = wallet_holder_display_name(holder)
+        if owner:
+            left_label = owner_field_label(certificate, date_layout=date_layout)[:_LABEL_MAX]
+            left_value = owner[:_SECONDARY_MAX]
+    if discount > 0:
+        if left_value:
+            right_label = "Скидка"[:_LABEL_MAX]
+            right_value = f"{discount}%"[:_SECONDARY_MAX]
+        else:
+            left_label = "Скидка"[:_LABEL_MAX]
+            left_value = f"{discount}%"[:_SECONDARY_MAX]
+    date_in_owner_label = bool(left_value) and date_layout == "owner_label"
+    if certificate.expires_on is not None and not date_in_owner_label:
+        until = certificate.expires_on.strftime("%d.%m.%Y")
+        if not left_value:
+            left_label = "До"[:_LABEL_MAX]
+            left_value = until[:_SECONDARY_MAX]
+        elif not right_value:
+            right_label = "До"[:_LABEL_MAX]
+            right_value = until[:_SECONDARY_MAX]
+        else:
+            body["auxiliaryLabelLeft"] = "До"[:_LABEL_MAX]
+            body["auxiliaryTextLeft"] = until[:_SECONDARY_MAX]
+    if left_value:
+        body["secondaryLabelLeft"] = left_label
+        body["secondaryTextLeft"] = left_value
+    if right_value:
+        body["secondaryLabelRight"] = right_label
+        body["secondaryTextRight"] = right_value
 
 
-def _barcode_message(certificate: Certificate) -> str:
-    """Код для сканера: short_code без дефисов."""
+def _back_fields(
+    db: Session,
+    certificate: Certificate,
+    holder: User | None,
+    *,
+    base_url: str,
+    show_balance: bool,
+) -> list[dict[str, str]]:
+    """Краткая оборотная сторона без дублирования лица."""
+    del holder, show_balance
+    fields: list[dict[str, str]] = []
+    if certificate.expires_on is not None:
+        fields.append(
+            {
+                "label": "Действует до",
+                "value": certificate.expires_on.strftime("%d.%m.%Y"),
+            }
+        )
+    org = pkpass_organization_name(get_settings())
+    if org:
+        fields.append({"label": "Организация", "value": org[:80]})
+    root = _public_root(base_url)
+    if root:
+        fields.append({"label": "Карта онлайн", "value": root[:200]})
+    number = (certificate.public_number or "").strip()
+    if number:
+        fields.append({"label": "Номер карты", "value": number[:40]})
+    return fields[:30]
+
+
+def _barcode_digits(certificate: Certificate) -> str:
     short = (certificate.short_code or "").replace("-", "").replace(" ", "").strip()
     if short:
         return short[:256]
@@ -132,7 +214,6 @@ def _join_public(public: str, *, base_url: str) -> str:
 def _public_root(base_url: str) -> str:
     root = (base_url or get_settings().app_public_url or "").strip().rstrip("/")
     if root.startswith("http://"):
-        # AddPass требует HTTPS для картинок.
         return "https://" + root[len("http://") :]
     return root
 
@@ -140,9 +221,9 @@ def _public_root(base_url: str) -> str:
 def _hex_color(raw: str, *, fallback: str) -> str:
     text = (raw or "").strip()
     if text.startswith("#") and len(text) in {4, 7}:
-        return text
+        return text.upper() if len(text) == 7 else text
     if len(text) in {3, 6} and all(ch in "0123456789abcdefABCDEF" for ch in text):
-        return f"#{text}"
+        return f"#{text.upper()}"
     return fallback
 
 
