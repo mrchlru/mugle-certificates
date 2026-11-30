@@ -35,7 +35,7 @@ WALLETPASSES_IMPORT = "https://walletpass.io"
 
 def certificate_wallet_visible(db: Session, certificate: Certificate) -> bool:
     """Кнопка Apple Wallet на странице карты."""
-    if not wallet_provider_ready():
+    if not wallet_provider_ready(db=db):
         return False
     if not app_settings_module.wallet_feature_enabled(db):
         return False
@@ -121,12 +121,12 @@ def ensure_wallet_pass(
     existing = active_wallet_pass(db, certificate.id)
     if existing is not None:
         return existing
-    if not wallet_provider_ready():
+    if not wallet_provider_ready(db=db):
         return None
     show_bal = app_settings_module.wallet_show_balance(db)
     notify = app_settings_module.wallet_notify_on_change(db)
     try:
-        created = get_wallet_provider().create_pass(
+        created = get_wallet_provider(db=db).create_pass(
             db,
             certificate,
             certificate.holder,
@@ -267,7 +267,7 @@ def revoke_wallet_pass(db: Session, certificate: Certificate) -> None:
     serial = (row.serial or "").strip()
     if serial:
         try:
-            get_wallet_provider().revoke_pass(serial)
+            get_wallet_provider(db=db).revoke_pass(serial)
         except Exception:
             logger.warning("Wallet revoke failed for cert %s", certificate.id)
     row.revoked_at = _utcnow()

@@ -45,8 +45,9 @@
 | `APPLE_ORGANIZATION_NAME` | organizationName в pass (Mugle Rest) |
 | `APPLE_PASS_CERT_PEM` / `APPLE_PASS_KEY_PEM` | PEM сертификата Pass Type ID и ключа (или `*_FILE` / `APPLE_PASS_P12_FILE`) |
 | `APPLE_WWDR_PEM` / `APPLE_WWDR_FILE` | Apple WWDR intermediate (желательно) |
-| `WALLET_PROVIDER` | `walletwallet` (пилот) или `local` (своя подпись Apple) |
-| `WALLETWALLET_API_KEY` | Ключ WalletWallet (`ww_live_…` или 32 hex). Без него кнопка Wallet не показывается |
+| `WALLET_PROVIDER` | Fallback без БД: `walletwallet`, `addpass` или `local` |
+| `WALLETWALLET_API_KEY` | Ключ WalletWallet (`ww_live_…` или 32 hex). Серверный секрет; в админке можно выключить генератор |
+| `ADDPASS_API_KEY` | Ключ AddPass (Bearer). Только server-side env Timeweb — не в чат и не в браузер. Без ключа AddPass не вызывается |
 | `APP_PUBLIC_URL` | Публичный адрес сайта (QR, ссылки на обороте pass). Картинки pass — data URI из шаблонов |
 | `WALLET_ASSET_VERSION` | Зарезервировано; дефолтные PNG лежат в `static/wallet/` |
 | `WALLET_DATE_LAYOUT` | Срок в pkpass: `owner_label` (по умолчанию, в подписи владельца) или `footer` |

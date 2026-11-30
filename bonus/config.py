@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     apple_pass_auth_token: str = ""
     wallet_provider: str = "walletwallet"
     walletwallet_api_key: str = ""
+    addpass_api_key: str = ""
     wallet_fetch_per_card_per_day: int = 10
     wallet_fetch_per_ip_per_day: int = 40
     wallet_pass_color: str = "#00A8A8"

@@ -1,3 +1,3 @@
 """Teams Bonus — корпоративные сертификаты (замена Statix Bonus)."""
 
-__version__ = "1.2.82-wallet-eager"
+__version__ = "1.2.83-addpass"

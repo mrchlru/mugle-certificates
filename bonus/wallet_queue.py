@@ -25,7 +25,7 @@ def enqueue_wallet_update(db: Session, certificate_id: int) -> None:
     """Ставит карту в очередь: выпуск pass если нет, иначе PUT обновление."""
     if not certificate_id:
         return
-    if not app_settings_module.wallet_enabled(db):
+    if not app_settings_module.wallet_feature_enabled(db):
         return
     cert = db.get(Certificate, certificate_id)
     if cert is None or not app_settings_module.certificate_wallet_allowed(cert):
@@ -87,7 +87,7 @@ async def wallet_queue_worker() -> None:
 def _run_one_job() -> bool:
     db = open_session()
     try:
-        if not app_settings_module.wallet_enabled(db):
+        if not app_settings_module.wallet_feature_enabled(db):
             return False
         job = db.scalar(
             select(WalletSyncJob)
@@ -138,7 +138,7 @@ def _run_one_job() -> bool:
         db.commit()
         show_bal = app_settings_module.wallet_show_balance(db)
         notify = app_settings_module.wallet_notify_on_change(db)
-        provider = get_wallet_provider()
+        provider = get_wallet_provider(db=db)
         try:
             changed, new_hash = provider.update_pass(
                 db,

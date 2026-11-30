@@ -283,6 +283,8 @@ class AppSettings(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     wallet_buttons_enabled: Mapped[bool] = mapped_column(default=False)
     wallet_enabled: Mapped[bool] = mapped_column(default=False)
+    addpass_enabled: Mapped[bool] = mapped_column(default=False)
+    wallet_source: Mapped[str] = mapped_column(String(32), default="walletwallet")
     wallet_show_balance: Mapped[bool] = mapped_column(default=False)
     wallet_notify_on_change: Mapped[bool] = mapped_column(default=False)
     wallet_provider_paused_until: Mapped[datetime | None] = mapped_column(

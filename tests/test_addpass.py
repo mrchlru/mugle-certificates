@@ -1,0 +1,134 @@
+"""Тесты AddPass: тело запроса и провайдер без живого API."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from bonus.addpass_payload import build_addpass_body
+from bonus.addpass_provider import AddPassProvider, addpass_ready
+from bonus.app_settings import set_wallet_generators, wallet_feature_enabled
+from bonus.config import Settings, get_settings
+from bonus.wallet_provider import CreatePassResult, WalletProviderError, get_wallet_provider
+from bonus.wallet_sources import WalletSource, resolve_active_wallet_source
+
+
+def test_addpass_ready_requires_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADDPASS_API_KEY", "")
+    get_settings.cache_clear()
+    assert addpass_ready(get_settings()) is False
+    monkeypatch.setenv("ADDPASS_API_KEY", "test-secret-key")
+    get_settings.cache_clear()
+    assert addpass_ready(get_settings()) is True
+    get_settings.cache_clear()
+
+
+def test_build_addpass_body_barcode_code128() -> None:
+    db = MagicMock()
+    db.get.return_value = None
+    with patch("bonus.addpass_payload.list_parts", return_value=[]), patch(
+        "bonus.addpass_payload.resolve_wallet_card_context",
+        return_value=SimpleNamespace(
+            color="#211c38",
+            segment_label="Карта партнера",
+            strip_source="",
+            logo_source="",
+            logo_custom=False,
+            discount_percent=0,
+        ),
+    ):
+        cert = SimpleNamespace(
+            id=42,
+            public_number="MR-00844",
+            short_code="18435987",
+            balance=65000,
+            expires_on=None,
+        )
+        holder = SimpleNamespace(full_name="Куряткова Наталья Ивановна")
+        body = build_addpass_body(db, cert, holder, show_balance=True)
+    assert body["primaryText"] == "Куряткова Наталья"
+    assert body["barcode"]["format"] == "code128"
+    assert body["barcode"]["message"] == "18435987"
+    assert body["backgroundColor"] == "#211c38"
+    assert "auxiliaryTextLeft" in body
+
+
+def test_addpass_provider_skips_live_call_without_key() -> None:
+    settings = Settings(addpass_api_key="")
+    provider = AddPassProvider(settings)
+    with pytest.raises(WalletProviderError) as exc:
+        provider.create_pass(
+            MagicMock(),
+            SimpleNamespace(id=1, holder=None),
+            None,
+            base_url="https://example.com",
+            show_balance=False,
+            notify_on_change=False,
+        )
+    assert exc.value.status_code == 401
+
+
+def test_addpass_provider_returns_pkpass_bytes() -> None:
+    settings = Settings(addpass_api_key="secret-not-logged")
+    provider = AddPassProvider(settings)
+    fake_pkpass = b"PK\x03\x04fake"
+    mock_response = MagicMock()
+    mock_response.is_success = True
+    mock_response.content = fake_pkpass
+    mock_response.status_code = 200
+    with patch("bonus.addpass_provider.build_addpass_body", return_value={"primaryText": "A"}), patch(
+        "bonus.addpass_provider.httpx.Client"
+    ) as client_cls:
+        client_cls.return_value.__enter__.return_value.post.return_value = mock_response
+        result = provider.create_pass(
+            MagicMock(),
+            SimpleNamespace(id=7, holder=None),
+            None,
+            base_url="https://example.com",
+            show_balance=False,
+            notify_on_change=False,
+        )
+    assert isinstance(result, CreatePassResult)
+    assert result.pkpass == fake_pkpass
+    assert result.share_url == ""
+    assert result.serial.startswith("addpass-7-")
+    post_kwargs = client_cls.return_value.__enter__.return_value.post.call_args
+    headers = post_kwargs.kwargs["headers"]
+    assert headers["Authorization"] == "Bearer secret-not-logged"
+    assert headers["Accept"] == "application/vnd.apple.pkpass"
+
+
+def test_resolve_prefers_addpass_when_selected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ADDPASS_API_KEY", "addpass-test")
+    monkeypatch.setenv("WALLETWALLET_API_KEY", "")
+    get_settings.cache_clear()
+    db = MagicMock()
+    settings_row = SimpleNamespace(
+        wallet_enabled=False,
+        addpass_enabled=True,
+        wallet_source="addpass",
+        wallet_provider_paused_until=None,
+    )
+    with patch("bonus.app_settings.get_app_settings", return_value=settings_row):
+        assert resolve_active_wallet_source(db) is WalletSource.addpass
+        assert wallet_feature_enabled(db) is True
+        provider = get_wallet_provider(db=db)
+        assert isinstance(provider, AddPassProvider)
+    get_settings.cache_clear()
+
+
+def test_no_source_means_feature_off() -> None:
+    db = MagicMock()
+    settings_row = SimpleNamespace(
+        wallet_enabled=False,
+        addpass_enabled=False,
+        wallet_source="walletwallet",
+        wallet_provider_paused_until=None,
+    )
+    with patch("bonus.app_settings.get_app_settings", return_value=settings_row):
+        assert resolve_active_wallet_source(db) is None
+        assert wallet_feature_enabled(db) is False

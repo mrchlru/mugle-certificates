@@ -45,10 +45,68 @@ def wallet_enabled(db: Session) -> bool:
     return bool(get_app_settings(db).wallet_enabled)
 
 
+def addpass_enabled(db: Session) -> bool:
+    """Глобальный выключатель AddPass."""
+    return bool(getattr(get_app_settings(db), "addpass_enabled", False))
+
+
 def set_wallet_enabled(db: Session, enabled: bool) -> AppSettings:
-    """Включает или выключает пилот Apple Wallet."""
+    """Включает или выключает пилот WalletWallet."""
     row = get_app_settings(db)
     row.wallet_enabled = enabled
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def set_addpass_enabled(db: Session, enabled: bool) -> AppSettings:
+    """Включает или выключает генератор AddPass."""
+    row = get_app_settings(db)
+    row.addpass_enabled = enabled
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def set_wallet_source(db: Session, source: str) -> AppSettings:
+    """Предпочтительный генератор: walletwallet или addpass."""
+    from bonus.wallet_sources import WalletSource, normalize_wallet_source
+
+    parsed = normalize_wallet_source(source)
+    if parsed not in {WalletSource.walletwallet, WalletSource.addpass}:
+        parsed = WalletSource.walletwallet
+    row = get_app_settings(db)
+    row.wallet_source = parsed.value
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def set_wallet_generators(
+    db: Session,
+    *,
+    walletwallet: bool,
+    addpass: bool,
+    source: str,
+    show_balance: bool,
+    notify_on_change: bool,
+) -> AppSettings:
+    """Сохраняет тумблеры генераторов и настройки баланса pass."""
+    from bonus.wallet_sources import WalletSource, normalize_wallet_source
+
+    parsed = normalize_wallet_source(source)
+    if parsed not in {WalletSource.walletwallet, WalletSource.addpass}:
+        parsed = WalletSource.walletwallet
+    if walletwallet and not addpass:
+        parsed = WalletSource.walletwallet
+    elif addpass and not walletwallet:
+        parsed = WalletSource.addpass
+    row = get_app_settings(db)
+    row.wallet_enabled = walletwallet
+    row.addpass_enabled = addpass
+    row.wallet_source = parsed.value
+    row.wallet_show_balance = show_balance
+    row.wallet_notify_on_change = notify_on_change
     db.commit()
     db.refresh(row)
     return row
@@ -79,11 +137,23 @@ def set_wallet_balance_settings(
     return row
 
 
+def wallet_access_controls_enabled(db: Session) -> bool:
+    """Показывать выдачу Wallet в HR, если включён хотя бы один генератор."""
+    from bonus.wallet_sources import any_wallet_source_enabled
+
+    return any_wallet_source_enabled(db)
+
+
 def wallet_feature_enabled(db: Session) -> bool:
-    """Можно ли выпускать pass (флаг и нет паузы после 429)."""
-    row = get_app_settings(db)
-    if not row.wallet_enabled:
+    """Можно ли выпускать pass: есть готовый источник; пауза 429 — только WalletWallet."""
+    from bonus.wallet_sources import WalletSource, resolve_active_wallet_source
+
+    active = resolve_active_wallet_source(db)
+    if active is None:
         return False
+    if active is not WalletSource.walletwallet:
+        return True
+    row = get_app_settings(db)
     until = row.wallet_provider_paused_until
     if until is None:
         return True

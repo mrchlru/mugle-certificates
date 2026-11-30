@@ -83,54 +83,109 @@ class WalletProvider(Protocol):
         """Отзывает pass по serial."""
 
 
-def get_wallet_provider(settings: Settings | None = None) -> WalletProvider:
-    """Выбирает провайдер по WALLET_PROVIDER."""
+def get_wallet_provider(
+    settings: Settings | None = None,
+    db: Session | None = None,
+) -> WalletProvider:
+    """Выбирает провайдер по активному источнику (настройки + ключи)."""
+    from bonus.addpass_provider import AddPassProvider
+    from bonus.wallet_sources import WalletSource, resolve_active_wallet_source
+
     cfg = settings or get_settings()
-    mode = (cfg.wallet_provider or "walletwallet").strip().casefold()
-    if mode == "local":
+    source = resolve_active_wallet_source(db, cfg)
+    if source is WalletSource.addpass:
+        return AddPassProvider(cfg)
+    if source is WalletSource.local:
         return LocalPkpassProvider(cfg)
     return WalletWalletProvider(cfg)
 
 
-def wallet_provider_ready(settings: Settings | None = None) -> bool:
-    """Можно ли вызывать WalletWallet / локальную подпись."""
-    cfg = settings or get_settings()
-    mode = (cfg.wallet_provider or "walletwallet").strip().casefold()
-    if mode == "local":
-        from bonus.apple_wallet import apple_wallet_enabled
+def wallet_provider_ready(
+    settings: Settings | None = None,
+    db: Session | None = None,
+) -> bool:
+    """Есть ли готовый генератор pass (ключ/сертификат)."""
+    from bonus.wallet_sources import resolve_active_wallet_source
 
-        return apple_wallet_enabled(cfg)
-    return bool(_normalize_api_key(cfg.walletwallet_api_key))
+    return resolve_active_wallet_source(db, settings) is not None
 
 
 def wallet_provider_diagnostics(db: Session | None = None) -> dict[str, bool | str]:
-    """Для админки: без значения ключа."""
+    """Для админки: без значений секретов."""
+    from bonus.addpass_provider import addpass_api_key
+    from bonus.wallet_sources import (
+        WalletSource,
+        addpass_key_ready,
+        resolve_active_wallet_source,
+        walletwallet_key_ready,
+    )
+
     settings = get_settings()
-    key = _normalize_api_key(settings.walletwallet_api_key)
+    ww_key = _normalize_api_key(settings.walletwallet_api_key)
+    addpass_key = addpass_api_key(settings)
+    active = resolve_active_wallet_source(db, settings)
+    preferred = ""
+    if db is not None:
+        from bonus.app_settings import get_app_settings
+
+        preferred = (get_app_settings(db).wallet_source or "").strip()
     return {
-        "provider": (settings.wallet_provider or "walletwallet").strip() or "walletwallet",
-        "key_configured": bool(key),
-        "key_prefix_ok": key.startswith("ww_live_"),
+        "provider": active.value if active is not None else "none",
+        "preferred_source": preferred or (settings.wallet_provider or "walletwallet"),
+        "walletwallet_enabled": bool(db is not None and _db_walletwallet_enabled(db)),
+        "addpass_enabled": bool(db is not None and _db_addpass_enabled(db)),
+        "key_configured": bool(ww_key),
+        "key_prefix_ok": ww_key.startswith("ww_live_"),
+        "walletwallet_ready": walletwallet_key_ready(settings),
+        "addpass_key_configured": bool(addpass_key),
+        "addpass_ready": addpass_key_ready(settings),
         "branding_pro_degraded": wallet_branding_degraded(db) if db is not None else False,
+        "active_is_addpass": active is WalletSource.addpass,
+        "active_is_walletwallet": active is WalletSource.walletwallet,
     }
 
 
 def log_wallet_provider_status() -> None:
-    """Сообщение при старте приложения."""
-    settings = get_settings()
-    mode = (settings.wallet_provider or "walletwallet").strip().casefold()
-    if mode == "local":
-        from bonus.apple_wallet import apple_wallet_enabled
+    """Сообщение при старте приложения (без значений ключей)."""
+    from bonus.wallet_sources import WalletSource, resolve_active_wallet_source
 
-        if apple_wallet_enabled(settings):
-            print("Teams Bonus: Wallet local pkpass OK", flush=True)
-        else:
-            print("Teams Bonus: Wallet local — подпись Apple не настроена", flush=True)
+    settings = get_settings()
+    active = resolve_active_wallet_source(None, settings)
+    if active is WalletSource.local:
+        print("Teams Bonus: Wallet local pkpass OK", flush=True)
         return
-    if not wallet_provider_ready(settings):
-        print("Teams Bonus: WalletWallet выключен — нет WALLETWALLET_API_KEY", flush=True)
+    if active is WalletSource.addpass:
+        print("Teams Bonus: AddPass провайдер готов (ключ задан)", flush=True)
         return
-    print("Teams Bonus: WalletWallet провайдер готов", flush=True)
+    if active is WalletSource.walletwallet:
+        print("Teams Bonus: WalletWallet провайдер готов", flush=True)
+        return
+    ww = bool(_normalize_api_key(settings.walletwallet_api_key))
+    from bonus.addpass_provider import addpass_api_key
+
+    ap = bool(addpass_api_key(settings))
+    if not ww and not ap:
+        print(
+            "Teams Bonus: Wallet выключен — задайте WALLETWALLET_API_KEY или ADDPASS_API_KEY",
+            flush=True,
+        )
+        return
+    print(
+        "Teams Bonus: ключи Wallet есть, включите генератор в Настройках HR",
+        flush=True,
+    )
+
+
+def _db_walletwallet_enabled(db: Session) -> bool:
+    from bonus.app_settings import wallet_enabled
+
+    return wallet_enabled(db)
+
+
+def _db_addpass_enabled(db: Session) -> bool:
+    from bonus.app_settings import addpass_enabled
+
+    return addpass_enabled(db)
 
 
 class WalletWalletProvider:
@@ -266,9 +321,10 @@ class LocalPkpassProvider:
         base_url: str,
         show_balance: bool,
         notify_on_change: bool,
+        payload_hash: str = "",
     ) -> tuple[bool, str]:
         del db, certificate, holder, serial, base_url, show_balance, notify_on_change
-        raise NotImplementedError("Локальное обновление pass пока не реализовано")
+        return False, payload_hash or ""
 
     def revoke_pass(self, serial: str) -> None:
         del serial

@@ -29,12 +29,11 @@ from bonus.catalog import (
 )
 from bonus.app_settings import (
     get_app_settings,
-    set_wallet_balance_settings,
     set_wallet_buttons_enabled,
-    set_wallet_enabled,
+    set_wallet_generators,
     update_debit_code_settings,
+    wallet_access_controls_enabled,
     wallet_buttons_enabled,
-    wallet_enabled,
 )
 from bonus.audit import (
     accrual_nominal_audit_detail,
@@ -181,7 +180,7 @@ def dashboard(
         status_options=status_choices(),
         templates=list_templates(db),
         card_base=public_base(request),
-        wallet_pilot_enabled=wallet_enabled(db),
+        wallet_pilot_enabled=wallet_access_controls_enabled(db),
     )
 
 
@@ -215,7 +214,7 @@ def dashboard_cards_more(
         cards_total=page.total,
         cards_offset=page.next_offset,
         cards_has_more=page.has_more,
-        wallet_pilot_enabled=wallet_enabled(db),
+        wallet_pilot_enabled=wallet_access_controls_enabled(db),
     )
     response.headers["X-Has-More"] = "1" if page.has_more else "0"
     response.headers["X-Next-Offset"] = str(page.next_offset)
@@ -561,17 +560,23 @@ def settings_wallet_pilot(
     request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require(Role.admin)),
-    enabled: str = Form("0"),
+    walletwallet_enabled: str = Form("0"),
+    addpass_enabled_flag: str = Form("0"),
+    wallet_source: str = Form("walletwallet"),
     show_balance: str = Form("0"),
     notify_on_change: str = Form("0"),
     csrf_token: str = Form(""),
 ):
-    """Пилот Apple Wallet через WalletWallet."""
+    """Генераторы Apple Wallet: WalletWallet и/или AddPass."""
     try:
         guard_csrf(request, csrf_token)
-        set_wallet_enabled(db, enabled == "1")
-        set_wallet_balance_settings(
+        ww_on = walletwallet_enabled == "1"
+        ap_on = addpass_enabled_flag == "1"
+        set_wallet_generators(
             db,
+            walletwallet=ww_on,
+            addpass=ap_on,
+            source=wallet_source,
             show_balance=show_balance == "1",
             notify_on_change=notify_on_change == "1",
         )
@@ -579,8 +584,11 @@ def settings_wallet_pilot(
             db,
             actor=user,
             action=AuditAction.wallet_settings,
-            summary="Настройки Apple Wallet (WalletWallet)",
-            detail=f"enabled={enabled == '1'} balance={show_balance == '1'}",
+            summary="Настройки генераторов Apple Wallet",
+            detail=(
+                f"walletwallet={ww_on} addpass={ap_on} "
+                f"source={wallet_source} balance={show_balance == '1'}"
+            ),
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
@@ -1293,7 +1301,7 @@ def certificate_page(
         sync_failed=sync_failed,
         sync_sheets=sheets_enabled(),
         wallet_allowed=bool(getattr(certificate, "wallet_allowed", False)),
-        wallet_pilot_enabled=wallet_enabled(db),
+        wallet_pilot_enabled=wallet_access_controls_enabled(db),
         wallet_sync_error=wallet_sync_error,
     )
 
@@ -2073,7 +2081,7 @@ def _render_settings(request: Request, db: Session, **extra):
         "hr_settings.html",
         section="settings",
         wallet_buttons_enabled=wallet_buttons_enabled(db),
-        wallet_pilot_enabled=wallet_enabled(db),
+        wallet_pilot_enabled=wallet_access_controls_enabled(db),
         app_settings=get_app_settings(db),
         kassy_summary=build_settings_kassy_summary(db),
         sheets_queue=queue_stats(db),
