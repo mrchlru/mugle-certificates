@@ -77,13 +77,16 @@ def build_addpass_body(
     )
     if logo_url:
         body["customLogoURL"] = logo_url
-    # У AddPass нет strip/storeCard — баннер уходит в thumbnail (квадрат справа).
+    # Эталон WW: strip → storeCard на всю ширину. У AddPass в доке только
+    # thumbnailURL (квадрат справа). Шлём stripURL; если сервис ещё не умеет —
+    # поле проигнорируют, thumbnail остаётся запасным.
     strip_url = _absolute_https_url(
         ctx.strip_source,
         base_url=base_url,
         fallback_static="wallet/strip.png",
     )
     if strip_url:
+        body["stripURL"] = strip_url
         body["thumbnailURL"] = strip_url
     back = _back_fields(db, certificate, holder, base_url=base_url, show_balance=show_balance)
     if back:

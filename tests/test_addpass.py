@@ -81,6 +81,7 @@ def test_build_addpass_body_matches_walletwallet_face() -> None:
     assert body["barcode"]["altText"] == "3891-2271"
     assert "qrCodeText" not in body
     assert body["customLogoURL"] == "https://cdn.example/templates/logo.webp"
+    assert body["stripURL"] == "https://cdn.example/templates/strip.webp"
     assert body["thumbnailURL"] == "https://cdn.example/templates/strip.webp"
     assert "MR-00011" not in body["primaryText"]
     assert body.get("secondaryTextRight") != "Карта партнера"
