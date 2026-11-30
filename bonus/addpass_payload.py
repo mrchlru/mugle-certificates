@@ -36,10 +36,10 @@ def build_addpass_body(
         "backgroundColor": _hex_color(ctx.color, fallback="#00A8A8"),
         "foregroundColor": "#FFFFFF",
         "labelColor": "#FFFFFF",
+        # AddPass: только qr | aztec | pdf417 (Code128 не поддерживается).
         "barcode": {
-            "format": "code128",
+            "format": "qr",
             "message": barcode_message,
-            "altText": format_short_code(certificate.short_code or "") or barcode_message,
         },
         "secondaryLabelLeft": "Номер",
         "secondaryTextLeft": (certificate.public_number or "")[:36] or "—",

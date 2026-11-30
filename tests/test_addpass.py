@@ -25,7 +25,7 @@ def test_addpass_ready_requires_key(monkeypatch: pytest.MonkeyPatch) -> None:
     get_settings.cache_clear()
 
 
-def test_build_addpass_body_barcode_code128() -> None:
+def test_build_addpass_body_barcode_qr() -> None:
     db = MagicMock()
     db.get.return_value = None
     with patch("bonus.addpass_payload.list_parts", return_value=[]), patch(
@@ -49,7 +49,7 @@ def test_build_addpass_body_barcode_code128() -> None:
         holder = SimpleNamespace(full_name="Куряткова Наталья Ивановна")
         body = build_addpass_body(db, cert, holder, show_balance=True)
     assert body["primaryText"] == "Куряткова Наталья"
-    assert body["barcode"]["format"] == "code128"
+    assert body["barcode"]["format"] == "qr"
     assert body["barcode"]["message"] == "18435987"
     assert body["backgroundColor"] == "#211c38"
     assert "auxiliaryTextLeft" in body
