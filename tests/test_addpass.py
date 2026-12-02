@@ -105,9 +105,10 @@ def test_build_addpass_body_matches_walletwallet_face() -> None:
     assert back["Действует до"] == "10.12.2028"
     assert back["Карта онлайн"] == "https://bonus.example/c/card-token-42"
     assert back["Номер карты"] == "3891-2271"
-    assert back["Карты разработаны командой"] == "https://cognium.ru"
+    assert back["Разработано"] == "Kognium"
     assert "Организация" not in back
     assert "MR-00011" not in back.values()
+    assert "https://cognium.ru" not in back.values()
 
 
 def test_addpass_provider_skips_live_call_without_key() -> None:

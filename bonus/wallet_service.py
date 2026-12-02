@@ -348,8 +348,13 @@ def _should_rebuild_wallet_pass(
 
     active = resolve_active_wallet_source(db)
     if active is WalletSource.local:
-        # Баланс/макет обновляет очередь через update_pass; здесь — только если нет файла.
-        return not load_cached_pkpass(certificate.id)
+        # Баланс/макет обновляет очередь через update_pass; здесь — нет файла
+        # или сменилась WALLET_ASSET_VERSION (strip layout / back fields).
+        if not load_cached_pkpass(certificate.id):
+            return True
+        from bonus.wallet_provider import local_payload_hash_prefix
+
+        return not (existing.payload_hash or "").startswith(local_payload_hash_prefix())
     if active is not WalletSource.addpass:
         return False
     if not load_cached_pkpass(certificate.id):

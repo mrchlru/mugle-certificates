@@ -6,7 +6,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from bonus.pkpass_images import png_logo_addpass, png_strip_walletwallet
+from bonus.pkpass_images import png_logo_addpass, png_strip_apple, png_strip_walletwallet
 
 
 def test_png_strip_walletwallet_is_edge_to_edge_cover() -> None:
@@ -21,6 +21,21 @@ def test_png_strip_walletwallet_is_edge_to_edge_cover() -> None:
     # Края кадра — из картинки (cover), не заливка #112233.
     assert out.getpixel((0, 216)) != (0x11, 0x22, 0x33)
     assert out.getpixel((1124, 216)) != (0x11, 0x22, 0x33)
+
+
+def test_png_strip_apple_contains_full_image() -> None:
+    """Локальный Apple strip — contain: картинка целиком, поля цветом карты."""
+    # Широкий баннер в узкий кадр 375×123 → поля сверху/снизу.
+    src = Image.new("RGB", (900, 200), (10, 20, 30))
+    src.putpixel((0, 0), (255, 0, 0))
+    src.putpixel((899, 199), (0, 255, 0))
+    buf = BytesIO()
+    src.save(buf, format="PNG")
+    out = Image.open(BytesIO(png_strip_apple(buf.getvalue(), (375, 123), fill="#112233")))
+    assert out.size == (375, 123)
+    # Углы кадра — заливка, не crop исходника.
+    assert out.getpixel((0, 0))[:3] == (0x11, 0x22, 0x33)
+    assert out.getpixel((374, 122))[:3] == (0x11, 0x22, 0x33)
 
 
 def test_png_logo_addpass_is_smaller_than_full_slot() -> None:

@@ -309,7 +309,6 @@ class LocalPkpassProvider:
         notify_on_change: bool,
     ) -> CreatePassResult:
         del notify_on_change
-        import hashlib
         import secrets
 
         from bonus.models import WalletPass
@@ -329,7 +328,7 @@ class LocalPkpassProvider:
         )
         if not payload:
             raise WalletProviderError(USER_ERROR)
-        payload_hash = hashlib.sha256(payload).hexdigest()
+        payload_hash = _local_payload_hash(payload, self._settings)
         return CreatePassResult(
             serial=serial,
             share_url="",
@@ -351,8 +350,6 @@ class LocalPkpassProvider:
         notify_on_change: bool,
         payload_hash: str = "",
     ) -> tuple[bool, str]:
-        import hashlib
-
         from bonus.apns_pass import push_pass_update
         from bonus.models import WalletPass
         from bonus.wallet_cache import save_cached_pkpass
@@ -375,7 +372,7 @@ class LocalPkpassProvider:
         )
         if not payload:
             raise WalletProviderError(USER_ERROR)
-        new_hash = hashlib.sha256(payload).hexdigest()
+        new_hash = _local_payload_hash(payload, self._settings)
         if payload_hash and payload_hash == new_hash:
             return False, new_hash
         created = CreatePassResult(
@@ -396,6 +393,22 @@ class LocalPkpassProvider:
 
     def revoke_pass(self, serial: str) -> None:
         del serial
+
+
+def _local_payload_hash(payload: bytes, settings: Settings) -> str:
+    """Хэш .pkpass с префиксом WALLET_ASSET_VERSION (≤64 символа)."""
+    import hashlib
+
+    ver = (settings.wallet_asset_version or "1").strip()[:4] or "1"
+    digest = hashlib.sha256(payload).hexdigest()
+    return f"{ver}-{digest}"[:64]
+
+
+def local_payload_hash_prefix(settings: Settings | None = None) -> str:
+    """Префикс хэша текущей версии ассетов — для форс-пересборки."""
+    cfg = settings or get_settings()
+    ver = (cfg.wallet_asset_version or "1").strip()[:4] or "1"
+    return f"{ver}-"
 
 
 def _apple_pass_b64(raw: object) -> str:

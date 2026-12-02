@@ -168,7 +168,8 @@ def _back_fields(
             else "Актуальный баланс — на странице карты в Teams Bonus."
         )
         fields.append({"label": "Баланс", "value": value[:400]})
-    fields.extend(build_wallet_back_fields(certificate, base_url=base_url))
+    for item in build_wallet_back_fields(certificate, base_url=base_url):
+        fields.append({"label": item["label"], "value": item["value"]})
     return fields
 
 

@@ -259,6 +259,7 @@ def _pass_images(certificate: Certificate, *, base_url: str) -> dict[str, bytes]
     custom_logo = template_logo_is_custom(template)
     logo_path = (getattr(template, "logo_path", None) or "") if custom_logo else ""
     strip_path = (getattr(template, "image_path", None) or "") if template else ""
+    fill = _normalize_hex(certificate.color or getattr(template, "color", None) or "#00A8A8")
     if custom_logo and logo_path:
         logo_raw = load_pkpass_media(logo_path, base_url=base_url) or default_pkpass_logo(white=False)
     else:
@@ -276,8 +277,8 @@ def _pass_images(certificate: Certificate, *, base_url: str) -> dict[str, bytes]
         "logo@2x.png": logo2x,
     }
     if strip_raw:
-        images["strip.png"] = png_strip_apple(strip_raw, (375, 123))
-        images["strip@2x.png"] = png_strip_apple(strip_raw, (750, 246))
+        images["strip.png"] = png_strip_apple(strip_raw, (375, 123), fill=fill)
+        images["strip@2x.png"] = png_strip_apple(strip_raw, (750, 246), fill=fill)
     return images
 
 

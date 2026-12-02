@@ -91,7 +91,9 @@ def build_addpass_body(
         body["primaryText"] = "Бонус"
     back = build_wallet_back_fields(certificate, base_url=base_url)
     if back:
-        body["backfields"] = back
+        body["backfields"] = [
+            {"label": item["label"], "value": item["value"]} for item in back
+        ]
     return body
 
 

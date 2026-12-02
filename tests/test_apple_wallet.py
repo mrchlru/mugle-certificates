@@ -56,12 +56,13 @@ def test_build_pass_json_from_template() -> None:
     assert "₽" not in body["storeCard"]["headerFields"][0]["value"]
     assert body["barcode"]["message"] == "12345678"
     assert body["storeCard"]["secondaryFields"][0]["value"] == "Анна"
-    back = {item["label"]: item["value"] for item in body["storeCard"]["backFields"]}
-    assert back["Действует до"] == "31.12.2026"
-    assert back["Карта онлайн"] == "https://bonus.example/c/tok"
-    assert back["Номер карты"] == "1234-5678"
-    assert back["Карты разработаны командой"] == "https://cognium.ru"
-    assert "MR-00004" not in back.values()
+    back = {item["label"]: item for item in body["storeCard"]["backFields"]}
+    assert back["Действует до"]["value"] == "31.12.2026"
+    assert back["Карта онлайн"]["value"] == "https://bonus.example/c/tok"
+    assert back["Номер карты"]["value"] == "1234-5678"
+    assert back["Разработано"]["value"] == "Kognium"
+    assert back["Разработано"]["attributedValue"] == '<a href="https://cognium.ru">Kognium</a>'
+    assert "MR-00004" not in {item["value"] for item in body["storeCard"]["backFields"]}
 
 
 def test_build_pass_json_hides_holder_when_template_flag() -> None:

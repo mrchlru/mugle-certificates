@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from html import escape
+
 from bonus.config import Settings, get_settings
 from bonus.models import Certificate
 from bonus.values import format_short_code
@@ -9,6 +11,7 @@ from bonus.values import format_short_code
 _CARD_URL_MAX = 400
 _DEBIT_CODE_MAX = 40
 _TEAM_URL_MAX = 200
+_TEAM_BRAND_MAX = 40
 _DATE_MAX = 32
 
 
@@ -36,14 +39,9 @@ def build_wallet_back_fields(
     )
     if debit_code:
         fields.append({"label": "Номер карты", "value": debit_code[:_DEBIT_CODE_MAX]})
-    team_url = _team_site_url(cfg)
-    if team_url:
-        fields.append(
-            {
-                "label": "Карты разработаны командой",
-                "value": team_url[:_TEAM_URL_MAX],
-            }
-        )
+    team_field = _team_credit_field(cfg)
+    if team_field:
+        fields.append(team_field)
     return fields[:30]
 
 
@@ -58,14 +56,39 @@ def apple_back_fields_with_keys(
     for index, item in enumerate(
         build_wallet_back_fields(certificate, base_url=base_url, settings=settings)
     ):
-        keyed.append(
-            {
-                "key": f"back{index}",
-                "label": item["label"],
-                "value": item["value"],
-            }
-        )
+        field: dict[str, str] = {
+            "key": f"back{index}",
+            "label": item["label"],
+            "value": item["value"],
+        }
+        attributed = (item.get("attributedValue") or "").strip()
+        if attributed:
+            field["attributedValue"] = attributed
+        keyed.append(field)
     return keyed
+
+
+def _team_credit_field(settings: Settings) -> dict[str, str] | None:
+    """«Разработано» + бренд со ссылкой (Apple attributedValue), без сырого URL."""
+    team_url = _team_site_url(settings)
+    if not team_url:
+        return None
+    brand = _team_brand_name(settings)
+    safe_url = escape(team_url[:_TEAM_URL_MAX], quote=True)
+    safe_brand = escape(brand)
+    return {
+        "label": "Разработано",
+        "value": brand,
+        "attributedValue": f'<a href="{safe_url}">{safe_brand}</a>',
+    }
+
+
+def _team_brand_name(settings: Settings) -> str:
+    """Имя разработчика на обороте (не organizationName ресторана)."""
+    explicit = (getattr(settings, "wallet_team_name", "") or "").strip()
+    if explicit:
+        return explicit[:_TEAM_BRAND_MAX]
+    return "Kognium"
 
 
 def _card_page_url(

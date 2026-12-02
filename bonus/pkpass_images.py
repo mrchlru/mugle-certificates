@@ -109,9 +109,20 @@ def png_logo_apple(raw: bytes, size: tuple[int, int]) -> bytes:
     return _png_logo_left(raw, size, contain=True)
 
 
-def png_strip_apple(raw: bytes, size: tuple[int, int]) -> bytes:
+def png_strip_apple(
+    raw: bytes,
+    size: tuple[int, int],
+    *,
+    fill: str = "#000000",
+) -> bytes:
+    """Strip целиком (contain), без center-crop; поля заливаются цветом карты."""
     img = Image.open(BytesIO(raw)).convert("RGBA")
-    return _to_png(_cover(img, size[0], size[1]))
+    fitted = ImageOps.contain(img, size, Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", size, _rgba_fill(fill))
+    ox = (size[0] - fitted.width) // 2
+    oy = (size[1] - fitted.height) // 2
+    canvas.paste(fitted, (ox, oy), fitted)
+    return _to_png(canvas)
 
 
 def png_icon_apple(raw: bytes, size: tuple[int, int]) -> bytes:
@@ -166,6 +177,19 @@ def _cover(image: Image.Image, width: int, height: int) -> Image.Image:
     left = (resized.width - width) // 2
     top = (resized.height - height) // 2
     return resized.crop((left, top, left + width, top + height))
+
+
+def _rgba_fill(color: str) -> tuple[int, int, int, int]:
+    """HEX (#RGB / #RRGGBB) → RGBA для заливки полей strip."""
+    raw = (color or "").strip().lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    if len(raw) != 6:
+        return (0, 0, 0, 255)
+    try:
+        return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16), 255)
+    except ValueError:
+        return (0, 0, 0, 255)
 
 
 def _fetch_http(url: str) -> bytes | None:
