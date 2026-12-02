@@ -69,7 +69,8 @@ def load_pkpass_media(source: str, *, base_url: str = "") -> bytes | None:
 
 def default_pkpass_logo(*, white: bool = True) -> bytes | None:
     """Дефолтный Mugle-логотип для цветного pass (белый на прозрачном)."""
-    raw = _read_file(_DEFAULT_LOGO) or _read_file(_STATIC_ROOT / "wallet-logo.png")
+    # wallet-logo.png — плотный квадрат; wallet/logo.png — тот же знак в холсте 480×150.
+    raw = _read_file(_STATIC_ROOT / "wallet-logo.png") or _read_file(_DEFAULT_LOGO)
     if raw is None:
         return None
     return _logo_white_on_transparent(raw) if white else raw
@@ -128,13 +129,13 @@ def png_strip_apple(
 
 
 def png_icon_apple(raw: bytes, size: tuple[int, int]) -> bytes:
-    img = Image.open(BytesIO(raw)).convert("RGBA")
+    img = _trim_alpha(Image.open(BytesIO(raw)).convert("RGBA"))
     fitted = ImageOps.fit(img, size, Image.Resampling.LANCZOS)
     return _to_png(fitted)
 
 
 def _logo_white_on_transparent(raw: bytes) -> bytes:
-    """Тёмный логотип → белый; светлый фон вырезаем в прозрачность."""
+    """Тёмный логотип → белый; светлый фон вырезаем; поля обрезаем."""
     img = Image.open(BytesIO(raw)).convert("RGBA")
     try:
         transposed = ImageOps.exif_transpose(img)
@@ -152,7 +153,7 @@ def _logo_white_on_transparent(raw: bytes) -> bytes:
                 pixels[x, y] = (0, 0, 0, 0)
                 continue
             pixels[x, y] = (255, 255, 255, alpha)
-    return _to_png(img)
+    return _to_png(_trim_alpha(img))
 
 
 def logo_has_visible_ink(raw: bytes, *, min_ink: int = 80) -> bool:
@@ -182,7 +183,7 @@ def _png_logo_left(
     contain: bool = True,
     scale: float = 1.0,
 ) -> bytes:
-    img = Image.open(BytesIO(raw)).convert("RGBA")
+    img = _trim_alpha(Image.open(BytesIO(raw)).convert("RGBA"))
     pad = _LOGO_PAD_X
     scale = min(1.0, max(0.4, scale))
     inner = (
@@ -198,6 +199,14 @@ def _png_logo_left(
     oy = (box[1] - fitted.height) // 2
     canvas.paste(fitted, (ox, oy), fitted)
     return _to_png(canvas)
+
+
+def _trim_alpha(img: Image.Image) -> Image.Image:
+    """Срезает пустые поля — иначе дефолтный logo.png (знак по центру 480×150) уезжает вправо."""
+    bbox = img.getbbox()
+    if bbox is None:
+        return img
+    return img.crop(bbox)
 
 
 def _cover(image: Image.Image, width: int, height: int) -> Image.Image:

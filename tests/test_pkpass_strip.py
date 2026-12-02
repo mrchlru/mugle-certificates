@@ -46,3 +46,19 @@ def test_png_logo_addpass_is_smaller_than_full_slot() -> None:
     assert out.size == (480, 150)
     # Верхняя полоса слота должна остаться прозрачной (лого меньше по scale).
     assert out.getpixel((40, 0))[3] == 0
+
+
+def test_default_apple_logo_is_left_aligned_not_centered_blob() -> None:
+    """Дефолтный Mugle в Apple-слоте слева, не белое пятно по центру холста."""
+    from bonus.pkpass_images import default_pkpass_logo, png_logo_apple
+
+    raw = default_pkpass_logo(white=True)
+    assert raw is not None
+    out = Image.open(BytesIO(png_logo_apple(raw, (160, 50)))).convert("RGBA")
+    bbox = out.getbbox()
+    assert bbox is not None
+    left, _top, right, _bottom = bbox
+    assert left <= 8
+    assert right - left >= 40
+    # Не пустой белый прямоугольник на весь слот.
+    assert right < 160
