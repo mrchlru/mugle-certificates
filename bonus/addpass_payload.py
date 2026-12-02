@@ -15,10 +15,10 @@ from bonus.pkpass_fields import (
     template_hides_holder,
     wallet_date_layout,
 )
-from bonus.pkpass_images import pkpass_organization_name
 from bonus.storage import public_media_url
 from bonus.values import format_short_code, format_wallet_balance_rubles
 from bonus.wallet_assets import publish_addpass_logo_png, publish_addpass_strip_png
+from bonus.wallet_back import build_wallet_back_fields
 from bonus.wallet_context import resolve_wallet_card_context, wallet_holder_display_name
 
 _LOGO_TEXT_MAX = 23
@@ -89,7 +89,7 @@ def build_addpass_body(
         body["stripImageURL"] = strip_url
     else:
         body["primaryText"] = "Бонус"
-    back = _back_fields(db, certificate, holder, base_url=base_url, show_balance=show_balance)
+    back = build_wallet_back_fields(certificate, base_url=base_url)
     if back:
         body["backfields"] = back
     return body
@@ -138,36 +138,6 @@ def _apply_secondary_fields(
     if right_value:
         body["secondaryLabelRight"] = right_label
         body["secondaryTextRight"] = right_value
-
-
-def _back_fields(
-    db: Session,
-    certificate: Certificate,
-    holder: User | None,
-    *,
-    base_url: str,
-    show_balance: bool,
-) -> list[dict[str, str]]:
-    """Краткая оборотная сторона без дублирования лица."""
-    del holder, show_balance
-    fields: list[dict[str, str]] = []
-    if certificate.expires_on is not None:
-        fields.append(
-            {
-                "label": "Действует до",
-                "value": certificate.expires_on.strftime("%d.%m.%Y"),
-            }
-        )
-    org = pkpass_organization_name(get_settings())
-    if org:
-        fields.append({"label": "Организация", "value": org[:80]})
-    root = _public_root(base_url)
-    if root:
-        fields.append({"label": "Карта онлайн", "value": root[:200]})
-    number = (certificate.public_number or "").strip()
-    if number:
-        fields.append({"label": "Номер карты", "value": number[:40]})
-    return fields[:30]
 
 
 def _addpass_logo_url(

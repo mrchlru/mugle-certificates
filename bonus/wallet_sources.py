@@ -67,6 +67,8 @@ def enabled_sources(db: Session) -> list[WalletSource]:
 
     row = get_app_settings(db)
     out: list[WalletSource] = []
+    if bool(getattr(row, "local_wallet_enabled", False)):
+        out.append(WalletSource.local)
     if bool(row.wallet_enabled):
         out.append(WalletSource.walletwallet)
     if bool(getattr(row, "addpass_enabled", False)):
@@ -80,7 +82,7 @@ def preferred_source(db: Session) -> WalletSource | None:
 
     row = get_app_settings(db)
     preferred = normalize_wallet_source(getattr(row, "wallet_source", None))
-    if preferred in {WalletSource.walletwallet, WalletSource.addpass}:
+    if preferred in {WalletSource.walletwallet, WalletSource.addpass, WalletSource.local}:
         return preferred
     return None
 

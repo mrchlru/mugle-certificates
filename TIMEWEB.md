@@ -49,6 +49,7 @@
 | `WALLETWALLET_API_KEY` | Ключ WalletWallet (`ww_live_…` или 32 hex). Серверный секрет; в админке можно выключить генератор |
 | `ADDPASS_API_KEY` | Ключ AddPass (Bearer). Только server-side env Timeweb — не в чат и не в браузер. Без ключа AddPass не вызывается |
 | `APP_PUBLIC_URL` | Публичный адрес сайта (QR, ссылки на обороте pass). Картинки pass — data URI из шаблонов |
+| `WALLET_TEAM_URL` | Сайт на обороте pass («Карты разработаны командой»). Пусто — поле не показывается |
 | `WALLET_ASSET_VERSION` | Зарезервировано; дефолтные PNG лежат в `static/wallet/` |
 | `WALLET_DATE_LAYOUT` | Срок в pkpass: `owner_label` (по умолчанию, в подписи владельца) или `footer` |
 

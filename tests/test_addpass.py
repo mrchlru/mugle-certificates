@@ -64,15 +64,23 @@ def test_build_addpass_body_matches_walletwallet_face() -> None:
             template=template,
             company="ООО",
             note="",
+            token="card-token-42",
         )
         holder = SimpleNamespace(full_name="Марков Роман Иванович")
-        body = build_addpass_body(
-            db,
-            cert,
-            holder,
-            show_balance=True,
-            base_url="https://bonus.example",
-        )
+        with patch(
+            "bonus.wallet_back.get_settings",
+            return_value=Settings(
+                app_public_url="https://bonus.example",
+                wallet_team_url="https://cognium.ru",
+            ),
+        ):
+            body = build_addpass_body(
+                db,
+                cert,
+                holder,
+                show_balance=True,
+                base_url="https://bonus.example",
+            )
     assert "primaryText" not in body
     assert body["passStyle"] == "storeCard"
     assert body["logoText"] == WALLET_API_LOGO_TEXT
@@ -93,6 +101,13 @@ def test_build_addpass_body_matches_walletwallet_face() -> None:
     assert "stripURL" not in body
     assert "thumbnailURL" not in body
     assert body.get("secondaryTextRight") != "Карта партнера"
+    back = {item["label"]: item["value"] for item in body["backfields"]}
+    assert back["Действует до"] == "10.12.2028"
+    assert back["Карта онлайн"] == "https://bonus.example/c/card-token-42"
+    assert back["Номер карты"] == "3891-2271"
+    assert back["Карты разработаны командой"] == "https://cognium.ru"
+    assert "Организация" not in back
+    assert "MR-00011" not in back.values()
 
 
 def test_addpass_provider_skips_live_call_without_key() -> None:

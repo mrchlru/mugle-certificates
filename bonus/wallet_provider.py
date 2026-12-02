@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from bonus.apple_wallet import build_pkpass
@@ -25,13 +26,14 @@ USER_ERROR = "Не получилось подготовить карту, по�
 
 @dataclass(frozen=True)
 class CreatePassResult:
-    """Ответ WalletWallet после создания pass."""
+    """Ответ провайдера после создания pass."""
 
     serial: str
     share_url: str
     google_save_url: str
     pkpass: bytes
     payload_hash: str = ""
+    auth_token: str = ""
 
 
 class WalletProviderError(Exception):
@@ -116,6 +118,7 @@ def wallet_provider_diagnostics(db: Session | None = None) -> dict[str, bool | s
     from bonus.wallet_sources import (
         WalletSource,
         addpass_key_ready,
+        local_wallet_ready,
         resolve_active_wallet_source,
         walletwallet_key_ready,
     )
@@ -125,23 +128,29 @@ def wallet_provider_diagnostics(db: Session | None = None) -> dict[str, bool | s
     addpass_key = addpass_api_key(settings)
     active = resolve_active_wallet_source(db, settings)
     preferred = ""
+    local_on = False
     if db is not None:
         from bonus.app_settings import get_app_settings
 
-        preferred = (get_app_settings(db).wallet_source or "").strip()
+        row = get_app_settings(db)
+        preferred = (row.wallet_source or "").strip()
+        local_on = bool(getattr(row, "local_wallet_enabled", False))
     return {
         "provider": active.value if active is not None else "none",
-        "preferred_source": preferred or (settings.wallet_provider or "walletwallet"),
+        "preferred_source": preferred or (settings.wallet_provider or "local"),
         "walletwallet_enabled": bool(db is not None and _db_walletwallet_enabled(db)),
         "addpass_enabled": bool(db is not None and _db_addpass_enabled(db)),
+        "local_enabled": local_on,
         "key_configured": bool(ww_key),
         "key_prefix_ok": ww_key.startswith("ww_live_"),
         "walletwallet_ready": walletwallet_key_ready(settings),
         "addpass_key_configured": bool(addpass_key),
         "addpass_ready": addpass_key_ready(settings),
+        "local_ready": local_wallet_ready(settings),
         "branding_pro_degraded": wallet_branding_degraded(db) if db is not None else False,
         "active_is_addpass": active is WalletSource.addpass,
         "active_is_walletwallet": active is WalletSource.walletwallet,
+        "active_is_local": active is WalletSource.local,
     }
 
 
@@ -284,7 +293,7 @@ class WalletWalletProvider:
 
 
 class LocalPkpassProvider:
-    """Заготовка под локальную подпись Apple."""
+    """Своя подпись Apple Pass Type ID + PassKit web service / APNs."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -299,16 +308,35 @@ class LocalPkpassProvider:
         show_balance: bool,
         notify_on_change: bool,
     ) -> CreatePassResult:
-        del db, show_balance, notify_on_change
-        payload = build_pkpass(certificate, holder, base_url=base_url)
+        del notify_on_change
+        import hashlib
+        import secrets
+
+        from bonus.models import WalletPass
+
+        serial = (certificate.public_number or str(certificate.id))[:80]
+        existing = db.scalar(
+            select(WalletPass).where(WalletPass.certificate_id == certificate.id)
+        )
+        auth_token = (existing.auth_token if existing is not None else "") or ""
+        auth_token = auth_token.strip() or secrets.token_urlsafe(24)
+        payload = build_pkpass(
+            certificate,
+            holder,
+            base_url=base_url,
+            auth_token=auth_token,
+            show_balance=show_balance,
+        )
         if not payload:
             raise WalletProviderError(USER_ERROR)
-        serial = certificate.public_number or str(certificate.id)
+        payload_hash = hashlib.sha256(payload).hexdigest()
         return CreatePassResult(
             serial=serial,
             share_url="",
             google_save_url="",
             pkpass=payload,
+            payload_hash=payload_hash,
+            auth_token=auth_token,
         )
 
     def update_pass(
@@ -323,8 +351,48 @@ class LocalPkpassProvider:
         notify_on_change: bool,
         payload_hash: str = "",
     ) -> tuple[bool, str]:
-        del db, certificate, holder, serial, base_url, show_balance, notify_on_change
-        return False, payload_hash or ""
+        import hashlib
+
+        from bonus.apns_pass import push_pass_update
+        from bonus.models import WalletPass
+        from bonus.wallet_cache import save_cached_pkpass
+        from bonus.wallet_service import _store_wallet_pass_row
+
+        existing = db.scalar(
+            select(WalletPass).where(WalletPass.certificate_id == certificate.id)
+        )
+        auth_token = (existing.auth_token if existing is not None else "") or ""
+        if not auth_token.strip():
+            import secrets
+
+            auth_token = secrets.token_urlsafe(24)
+        payload = build_pkpass(
+            certificate,
+            holder,
+            base_url=base_url,
+            auth_token=auth_token,
+            show_balance=show_balance,
+        )
+        if not payload:
+            raise WalletProviderError(USER_ERROR)
+        new_hash = hashlib.sha256(payload).hexdigest()
+        if payload_hash and payload_hash == new_hash:
+            return False, new_hash
+        created = CreatePassResult(
+            serial=(serial or certificate.public_number or str(certificate.id))[:80],
+            share_url="",
+            google_save_url="",
+            pkpass=payload,
+            payload_hash=new_hash,
+            auth_token=auth_token,
+        )
+        _store_wallet_pass_row(db, certificate.id, created)
+        if created.pkpass:
+            save_cached_pkpass(certificate.id, created.pkpass)
+        db.commit()
+        if notify_on_change:
+            push_pass_update(db, serial=created.serial, settings=self._settings)
+        return True, new_hash
 
     def revoke_pass(self, serial: str) -> None:
         del serial

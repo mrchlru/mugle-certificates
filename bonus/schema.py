@@ -243,6 +243,10 @@ def ensure_schema(engine: Engine) -> None:
             statements.append(
                 "ALTER TABLE app_settings ADD COLUMN wallet_branding_degraded BOOLEAN DEFAULT FALSE"
             )
+        if "local_wallet_enabled" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN local_wallet_enabled BOOLEAN DEFAULT FALSE"
+            )
         if "debit_lock_enabled" not in settings_cols:
             statements.append(
                 "ALTER TABLE app_settings ADD COLUMN debit_lock_enabled BOOLEAN DEFAULT FALSE"
@@ -276,7 +280,8 @@ def ensure_schema(engine: Engine) -> None:
                 last_pushed_at TIMESTAMP,
                 revoked_at TIMESTAMP,
                 sync_error VARCHAR(300) DEFAULT '',
-                payload_hash VARCHAR(64) DEFAULT ''
+                payload_hash VARCHAR(64) DEFAULT '',
+                auth_token VARCHAR(80) DEFAULT ''
             )
             """
         )
@@ -286,6 +291,26 @@ def ensure_schema(engine: Engine) -> None:
             statements.append(
                 "ALTER TABLE wallet_passes ADD COLUMN payload_hash VARCHAR(64) DEFAULT ''"
             )
+        if "auth_token" not in pass_cols:
+            statements.append(
+                "ALTER TABLE wallet_passes ADD COLUMN auth_token VARCHAR(80) DEFAULT ''"
+            )
+    if "wallet_device_registrations" not in tables:
+        statements.append(
+            """
+            CREATE TABLE wallet_device_registrations (
+                id INTEGER PRIMARY KEY,
+                device_library_id VARCHAR(128) NOT NULL,
+                push_token VARCHAR(200) DEFAULT '',
+                pass_type_id VARCHAR(120) NOT NULL,
+                serial VARCHAR(80) NOT NULL,
+                certificate_id INTEGER,
+                created_at TIMESTAMP,
+                updated_at TIMESTAMP,
+                UNIQUE (device_library_id, pass_type_id, serial)
+            )
+            """
+        )
     if "wallet_sync_jobs" not in tables:
         statements.append(
             """
@@ -545,9 +570,10 @@ def _ensure_app_settings_row(engine: Engine) -> None:
                     debit_code_on_failure,
                     debit_lock_enabled,
                     debit_lock_template_ids,
-                    debit_lock_segment_ids
+                    debit_lock_segment_ids,
+                    local_wallet_enabled
                 )
-                SELECT 1, FALSE, FALSE, FALSE, 'walletwallet', FALSE, FALSE, FALSE, FALSE, 'marked', 0, 120, 3, 'deny', FALSE, '', ''
+                SELECT 1, FALSE, FALSE, FALSE, 'local', FALSE, FALSE, FALSE, FALSE, 'marked', 0, 120, 3, 'deny', FALSE, '', '', FALSE
                 WHERE NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 1)
                 """
             )

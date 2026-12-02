@@ -11,9 +11,7 @@ from sqlalchemy.orm import Session
 
 from bonus.config import get_settings
 from bonus.models import Certificate, User
-from bonus.partners import partner_cities
 from bonus.parts import list_parts
-from bonus.present import _use_days_caption
 from bonus.values import MSK, format_short_code, format_wallet_balance_rubles, today_msk
 from bonus.pkpass_fields import (
     apply_walletwallet_api_minimum,
@@ -24,6 +22,7 @@ from bonus.pkpass_fields import (
 )
 from bonus.pkpass_images import pkpass_organization_name
 from bonus.wallet_assets import WalletBranding, prepare_wallet_branding
+from bonus.wallet_back import build_wallet_back_fields
 from bonus.wallet_context import resolve_wallet_card_context
 
 _WALLET_MAX_EXPIRY_YEARS = 10
@@ -148,76 +147,29 @@ def _back_fields(
     base_url: str,
     show_balance: bool,
 ) -> list[dict[str, str]]:
-    fields: list[dict[str, str]] = []
-    fields.append(
+    """Оборот + служебное поле Новости для push WalletWallet."""
+    del db, holder
+    fields: list[dict[str, str]] = [
         {
             "label": "Новости",
             "value": " ",
             "changeMessage": "%@",
         }
-    )
+    ]
     if not show_balance:
-        root = (base_url or get_settings().app_public_url or "").strip().rstrip("/")
-        token = (certificate.token or "").strip()
-        card_url = f"{root}/c/{token}" if root and token else ""
+        card_url = ""
+        for item in build_wallet_back_fields(certificate, base_url=base_url):
+            if item["label"] == "Карта онлайн":
+                card_url = item["value"]
+                break
         value = (
             f"Актуальный баланс — на странице карты: {card_url}"
             if card_url
             else "Актуальный баланс — на странице карты в Teams Bonus."
         )
         fields.append({"label": "Баланс", "value": value[:400]})
-    note = (certificate.note or "").strip()
-    if note:
-        fields.append({"label": "Правила и условия", "value": note[:400]})
-    when = _use_days_caption(certificate)
-    if when:
-        fields.append({"label": "Когда действует", "value": when[:200]})
-    partners = _partners_blurb(base_url)
-    if partners:
-        fields.append({"label": "Где действует", "value": partners[:400]})
-    settings = get_settings()
-    contacts = _contact_blurb(settings)
-    if contacts:
-        fields.append({"label": "Контакты", "value": contacts[:300]})
-    company = (certificate.company or "").strip()
-    if company:
-        fields.append({"label": "Юридическое лицо", "value": company[:200]})
-    number = (certificate.public_number or "").strip()
-    if number:
-        fields.append({"label": "Номер карты", "value": number[:128]})
+    fields.extend(build_wallet_back_fields(certificate, base_url=base_url))
     return fields
-
-
-def _partners_blurb(base_url: str) -> str:
-    root = (base_url or get_settings().app_public_url or "").strip().rstrip("/")
-    names: list[str] = []
-    for city in partner_cities():
-        for place in city.places:
-            if place.name and place.name not in names:
-                names.append(place.name)
-            if len(names) >= 12:
-                break
-        if len(names) >= 12:
-            break
-    if names:
-        return ", ".join(names)
-    if root:
-        return "Список ресторанов — в разделе «Партнёры» на странице карты."
-    return "Список ресторанов-партнёров — на странице карты в браузере."
-
-
-def _contact_blurb(settings) -> str:
-    parts: list[str] = []
-    support = (settings.support_telegram or "").strip()
-    if support:
-        if support.startswith("@"):
-            parts.append(f"Telegram {support}")
-        else:
-            parts.append(support)
-    public = (settings.app_public_url or "").strip()
-    if public:
-        parts.append(public)
-    return " · ".join(parts)
 
 
 def _expiration_rfc3339(expires_on: date | None) -> str:

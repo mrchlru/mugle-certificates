@@ -294,6 +294,7 @@ class AppSettings(Base):
         nullable=True,
     )
     wallet_branding_degraded: Mapped[bool] = mapped_column(default=False)
+    local_wallet_enabled: Mapped[bool] = mapped_column(default=False, server_default="0")
     debit_code_enabled: Mapped[bool] = mapped_column(default=False)
     debit_code_scope: Mapped[str] = mapped_column(String(16), default="marked")
     debit_code_min_amount: Mapped[int] = mapped_column(Integer, default=0)
@@ -387,7 +388,7 @@ class DebitChallenge(Base):
 
 
 class WalletPass(Base):
-    """Связь карты с pass в WalletWallet (serial и ссылка установки)."""
+    """Связь карты с pass (serial, токен PassKit, кэш)."""
 
     __tablename__ = "wallet_passes"
     __table_args__ = (UniqueConstraint("certificate_id", name="uq_wallet_pass_cert"),)
@@ -397,6 +398,8 @@ class WalletPass(Base):
     serial: Mapped[str] = mapped_column(String(80), index=True)
     share_url: Mapped[str] = mapped_column(String(500), default="")
     google_save_url: Mapped[str] = mapped_column(String(500), default="")
+    # authenticationToken в pass.json для PassKit web service.
+    auth_token: Mapped[str] = mapped_column(String(80), default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: _utcnow(),
@@ -411,6 +414,39 @@ class WalletPass(Base):
     )
     sync_error: Mapped[str] = mapped_column(String(300), default="")
     payload_hash: Mapped[str] = mapped_column(String(64), default="")
+
+
+class WalletDeviceRegistration(Base):
+    """Регистрация устройства Apple Wallet на обновления pass."""
+
+    __tablename__ = "wallet_device_registrations"
+    __table_args__ = (
+        UniqueConstraint(
+            "device_library_id",
+            "pass_type_id",
+            "serial",
+            name="uq_wallet_device_reg",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_library_id: Mapped[str] = mapped_column(String(128), index=True)
+    push_token: Mapped[str] = mapped_column(String(200), default="")
+    pass_type_id: Mapped[str] = mapped_column(String(120), index=True)
+    serial: Mapped[str] = mapped_column(String(80), index=True)
+    certificate_id: Mapped[int | None] = mapped_column(
+        ForeignKey("certificates.id"),
+        nullable=True,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: _utcnow(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: _utcnow(),
+    )
 
 
 class WalletSyncJob(Base):

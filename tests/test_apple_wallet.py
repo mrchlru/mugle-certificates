@@ -29,6 +29,7 @@ def test_build_pass_json_from_template() -> None:
         apple_pass_type_id="pass.com.mugle.bonus",
         apple_team_id="TEAM123",
         apple_organization_name="Mugle Rest",
+        wallet_team_url="https://cognium.ru",
     )
     template = SimpleNamespace(name="Кухня", color="#00B596")
     cert = SimpleNamespace(
@@ -55,6 +56,12 @@ def test_build_pass_json_from_template() -> None:
     assert "₽" not in body["storeCard"]["headerFields"][0]["value"]
     assert body["barcode"]["message"] == "12345678"
     assert body["storeCard"]["secondaryFields"][0]["value"] == "Анна"
+    back = {item["label"]: item["value"] for item in body["storeCard"]["backFields"]}
+    assert back["Действует до"] == "31.12.2026"
+    assert back["Карта онлайн"] == "https://bonus.example/c/tok"
+    assert back["Номер карты"] == "1234-5678"
+    assert back["Карты разработаны командой"] == "https://cognium.ru"
+    assert "MR-00004" not in back.values()
 
 
 def test_build_pass_json_hides_holder_when_template_flag() -> None:
@@ -82,4 +89,7 @@ def test_build_pass_json_hides_holder_when_template_flag() -> None:
     )
     assert body["storeCard"]["secondaryFields"] == []
     assert all(field["key"] != "segment" for field in body["storeCard"]["auxiliaryFields"])
-    assert body["logoText"] == "Mugle Rest"
+    assert "logoText" not in body
+    back = {item["label"]: item["value"] for item in body["storeCard"]["backFields"]}
+    assert back["Номер карты"] == "8765-4321"
+    assert back["Карта онлайн"] == "https://bonus.example/c/tok2"

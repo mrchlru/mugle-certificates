@@ -114,15 +114,50 @@ def _run_one_job() -> bool:
 
         base_url = (get_settings().app_public_url or "").strip()
         pass_row = active_wallet_pass(db, certificate.id)
-        # AddPass не умеет push-update: точечный ensure (rebuild при смене хэша).
+        active = resolve_active_wallet_source(db)
+        # AddPass / Local: ensure (пересборка) + для Local update_pass шлёт APNs.
         if (
-            resolve_active_wallet_source(db) is WalletSource.addpass
+            active in {WalletSource.addpass, WalletSource.local}
             or pass_row is None
             or not (pass_row.serial or "").strip()
         ):
             job.status = "running"
             job.updated_at = _utcnow()
             db.commit()
+            if active is WalletSource.local and pass_row is not None:
+                show_bal = app_settings_module.wallet_show_balance(db)
+                notify = app_settings_module.wallet_notify_on_change(db)
+                provider = get_wallet_provider(db=db)
+                try:
+                    changed, new_hash = provider.update_pass(
+                        db,
+                        certificate,
+                        certificate.holder,
+                        serial=pass_row.serial,
+                        base_url=base_url,
+                        show_balance=show_bal,
+                        notify_on_change=notify,
+                        payload_hash=pass_row.payload_hash or "",
+                    )
+                    job = db.get(WalletSyncJob, job.id)
+                    if job is None:
+                        return True
+                    job.status = "done"
+                    job.last_error = ""
+                    job.updated_at = _utcnow()
+                    db.commit()
+                    del changed, new_hash
+                    return True
+                except WalletProviderError as exc:
+                    job = db.get(WalletSyncJob, job.id)
+                    if job is None:
+                        return True
+                    job.attempts += 1
+                    job.last_error = str(exc)[:400]
+                    job.status = "pending" if job.attempts < _MAX_ATTEMPTS else "error"
+                    job.updated_at = _utcnow()
+                    db.commit()
+                    return True
             created = ensure_wallet_pass(db, certificate, base_url=base_url)
             job = db.get(WalletSyncJob, job.id)
             if job is None:

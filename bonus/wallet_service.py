@@ -346,7 +346,11 @@ def _should_rebuild_wallet_pass(
     """AddPass: перевыпуск при смене макета/хэша или без файла в кэше."""
     from bonus.wallet_sources import WalletSource, resolve_active_wallet_source
 
-    if resolve_active_wallet_source(db) is not WalletSource.addpass:
+    active = resolve_active_wallet_source(db)
+    if active is WalletSource.local:
+        # Баланс/макет обновляет очередь через update_pass; здесь — только если нет файла.
+        return not load_cached_pkpass(certificate.id)
+    if active is not WalletSource.addpass:
         return False
     if not load_cached_pkpass(certificate.id):
         return True
@@ -380,6 +384,9 @@ def _store_wallet_pass_row(
     row.serial = (created.serial or "")[:80]
     row.share_url = (created.share_url or "")[:500]
     row.google_save_url = (created.google_save_url or "")[:500]
+    auth = (getattr(created, "auth_token", "") or "").strip()
+    if auth:
+        row.auth_token = auth[:80]
     row.last_pushed_at = stamp
     row.revoked_at = None
     row.sync_error = ""

@@ -562,20 +562,23 @@ def settings_wallet_pilot(
     user: User = Depends(require(Role.admin)),
     walletwallet_enabled: str = Form("0"),
     addpass_enabled_flag: str = Form("0"),
-    wallet_source: str = Form("walletwallet"),
+    local_wallet_enabled_flag: str = Form("0"),
+    wallet_source: str = Form("local"),
     show_balance: str = Form("0"),
     notify_on_change: str = Form("0"),
     csrf_token: str = Form(""),
 ):
-    """Генераторы Apple Wallet: WalletWallet и/или AddPass."""
+    """Генераторы Apple Wallet: Local / WalletWallet / AddPass."""
     try:
         guard_csrf(request, csrf_token)
         ww_on = walletwallet_enabled == "1"
         ap_on = addpass_enabled_flag == "1"
+        local_on = local_wallet_enabled_flag == "1"
         set_wallet_generators(
             db,
             walletwallet=ww_on,
             addpass=ap_on,
+            local=local_on,
             source=wallet_source,
             show_balance=show_balance == "1",
             notify_on_change=notify_on_change == "1",
@@ -586,7 +589,7 @@ def settings_wallet_pilot(
             action=AuditAction.wallet_settings,
             summary="Настройки генераторов Apple Wallet",
             detail=(
-                f"walletwallet={ww_on} addpass={ap_on} "
+                f"local={local_on} walletwallet={ww_on} addpass={ap_on} "
                 f"source={wallet_source} balance={show_balance == '1'}"
             ),
         )

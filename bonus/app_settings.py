@@ -87,6 +87,7 @@ def set_wallet_generators(
     *,
     walletwallet: bool,
     addpass: bool,
+    local: bool = False,
     source: str,
     show_balance: bool,
     notify_on_change: bool,
@@ -95,15 +96,21 @@ def set_wallet_generators(
     from bonus.wallet_sources import WalletSource, normalize_wallet_source
 
     parsed = normalize_wallet_source(source)
-    if parsed not in {WalletSource.walletwallet, WalletSource.addpass}:
-        parsed = WalletSource.walletwallet
-    if walletwallet and not addpass:
-        parsed = WalletSource.walletwallet
-    elif addpass and not walletwallet:
-        parsed = WalletSource.addpass
+    allowed = {WalletSource.walletwallet, WalletSource.addpass, WalletSource.local}
+    if parsed not in allowed:
+        parsed = WalletSource.local if local else WalletSource.walletwallet
+    enabled_count = sum(1 for flag in (walletwallet, addpass, local) if flag)
+    if enabled_count == 1:
+        if local:
+            parsed = WalletSource.local
+        elif addpass:
+            parsed = WalletSource.addpass
+        else:
+            parsed = WalletSource.walletwallet
     row = get_app_settings(db)
     row.wallet_enabled = walletwallet
     row.addpass_enabled = addpass
+    row.local_wallet_enabled = local
     row.wallet_source = parsed.value
     row.wallet_show_balance = show_balance
     row.wallet_notify_on_change = notify_on_change

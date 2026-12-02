@@ -27,6 +27,7 @@ from bonus.pkpass_images import (
     png_strip_apple,
 )
 from bonus.values import format_short_code, format_wallet_balance_rubles
+from bonus.wallet_back import apple_back_fields_with_keys
 from bonus.wallet_payload import _expiration_rfc3339
 
 logger = logging.getLogger("bonus.apple_wallet")
@@ -50,13 +51,22 @@ def build_pkpass(
     holder: User | None,
     *,
     base_url: str = "",
+    auth_token: str = "",
+    show_balance: bool = True,
 ) -> bytes | None:
     """Собирает подписанный .pkpass из шаблона админки или None при ошибке."""
     if not apple_wallet_enabled():
         return None
     try:
         settings = get_settings()
-        files = _pass_files(certificate, holder, base_url=base_url, settings=settings)
+        files = _pass_files(
+            certificate,
+            holder,
+            base_url=base_url,
+            settings=settings,
+            auth_token=auth_token,
+            show_balance=show_balance,
+        )
         manifest = {
             name: hashlib.sha1(payload).hexdigest() for name, payload in files.items()
         }
@@ -126,9 +136,18 @@ def _pass_files(
     *,
     base_url: str,
     settings: Settings,
+    auth_token: str = "",
+    show_balance: bool = True,
 ) -> dict[str, bytes]:
     """Файлы внутри pkpass без manifest/signature."""
-    pass_json = _build_pass_json(certificate, holder, base_url=base_url, settings=settings)
+    pass_json = _build_pass_json(
+        certificate,
+        holder,
+        base_url=base_url,
+        settings=settings,
+        auth_token=auth_token,
+        show_balance=show_balance,
+    )
     images = _pass_images(certificate, base_url=base_url)
     files: dict[str, bytes] = {
         "pass.json": json.dumps(pass_json, ensure_ascii=False, separators=(",", ":")).encode(
@@ -145,6 +164,8 @@ def _build_pass_json(
     *,
     base_url: str,
     settings: Settings,
+    auth_token: str = "",
+    show_balance: bool = True,
 ) -> dict[str, Any]:
     """Собирает pass.json storeCard для .pkpass."""
     template = getattr(certificate, "template", None)
@@ -166,15 +187,21 @@ def _build_pass_json(
         date_layout=date_layout,
     )
     store: dict[str, Any] = {
-        "headerFields": [
+        "backFields": apple_back_fields_with_keys(
+            certificate,
+            base_url=base_url,
+            settings=settings,
+        ),
+    }
+    if show_balance:
+        store["headerFields"] = [
             {
                 "key": "balance",
                 "label": "БАЛАНС",
                 "value": format_wallet_balance_rubles(rubles),
+                "changeMessage": "Баланс: %@",
             }
-        ],
-        "backFields": _back_fields(certificate, base_url),
-    }
+        ]
     store.update(face)
     body: dict[str, Any] = {
         "formatVersion": 1,
@@ -205,41 +232,25 @@ def _build_pass_json(
     exp = _expiration_rfc3339(certificate.expires_on)
     if exp:
         body["expirationDate"] = exp
-    web = (settings.apple_pass_web_service_url or "").strip().rstrip("/")
-    auth = (settings.apple_pass_auth_token or "").strip()
+    web = _passkit_web_service_url(base_url=base_url, settings=settings)
+    auth = (auth_token or settings.apple_pass_auth_token or "").strip()
     if web and auth:
         body["webServiceURL"] = web
         body["authenticationToken"] = auth
     return body
 
 
-def _back_fields(certificate: Certificate, base_url: str) -> list[dict[str, str]]:
-    fields = [
-        {
-            "key": "number",
-            "label": "Номер карты",
-            "value": certificate.public_number or str(certificate.id),
-        }
-    ]
-    if certificate.expires_on is not None:
-        fields.append(
-            {
-                "key": "expires",
-                "label": "Действует до",
-                "value": certificate.expires_on.strftime("%d.%m.%Y"),
-            }
-        )
-    root = (base_url or get_settings().app_public_url or "").strip().rstrip("/")
-    token = (certificate.token or "").strip()
-    if root and token:
-        fields.append(
-            {
-                "key": "web",
-                "label": "В браузере",
-                "value": f"{root}/c/{token}",
-            }
-        )
-    return fields
+def _passkit_web_service_url(*, base_url: str, settings: Settings) -> str:
+    """HTTPS URL PassKit web service без хвоста /v1."""
+    explicit = (settings.apple_pass_web_service_url or "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    root = (base_url or settings.app_public_url or "").strip().rstrip("/")
+    if root.startswith("http://"):
+        root = "https://" + root[len("http://") :]
+    if not root.startswith("https://"):
+        return ""
+    return f"{root}/passkit"
 
 
 def _pass_images(certificate: Certificate, *, base_url: str) -> dict[str, bytes]:
