@@ -18,7 +18,7 @@ from bonus.pkpass_fields import (
 from bonus.pkpass_images import pkpass_organization_name
 from bonus.storage import public_media_url
 from bonus.values import format_short_code, format_wallet_balance_rubles
-from bonus.wallet_assets import publish_addpass_strip_png
+from bonus.wallet_assets import publish_addpass_logo_png, publish_addpass_strip_png
 from bonus.wallet_context import resolve_wallet_card_context, wallet_holder_display_name
 
 _LOGO_TEXT_MAX = 23
@@ -69,10 +69,10 @@ def build_addpass_body(
         discount=discount,
         date_layout=date_layout,
     )
-    logo_url = _absolute_https_url(
-        ctx.logo_source if ctx.logo_custom else "",
+    logo_url = _addpass_logo_url(
+        logo_source=ctx.logo_source if ctx.logo_custom else "",
+        logo_custom=ctx.logo_custom,
         base_url=base_url,
-        fallback_static="wallet/logo.png",
     )
     if logo_url:
         body["customLogoURL"] = logo_url
@@ -167,6 +167,29 @@ def _back_fields(
     if number:
         fields.append({"label": "Номер карты", "value": number[:40]})
     return fields[:30]
+
+
+def _addpass_logo_url(
+    *,
+    logo_source: str,
+    logo_custom: bool,
+    base_url: str,
+) -> str:
+    """HTTPS URL уменьшенного логотипа для customLogoURL."""
+    published = publish_addpass_logo_png(
+        logo_source,
+        logo_custom=logo_custom,
+        base_url=base_url,
+    )
+    if published:
+        absolute = _join_public(published, base_url=base_url)
+        if absolute.startswith("https://"):
+            return absolute
+    return _absolute_https_url(
+        "",
+        base_url=base_url,
+        fallback_static="wallet/logo.png",
+    )
 
 
 def _store_card_strip_url(strip_source: str, *, base_url: str, fill: str) -> str:

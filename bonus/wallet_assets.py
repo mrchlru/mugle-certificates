@@ -18,6 +18,7 @@ from bonus.pkpass_images import (
     default_pkpass_strip,
     load_pkpass_media,
     png_icon_walletwallet,
+    png_logo_addpass,
     png_logo_walletwallet,
     png_strip_walletwallet,
 )
@@ -86,20 +87,48 @@ def publish_addpass_strip_png(
     base_url: str = "",
     fill: str = "#000000",
 ) -> str:
-    """Готовит strip PNG 1125×432 (оригинал целиком) и публикует; ключ media/S3."""
-    from bonus.storage import public_media_url, store_public_png
-
+    """Готовит strip PNG 1125×432 edge-to-edge и публикует; ключ media/S3."""
     try:
         png = _prepare_strip(strip_source, base_url=base_url, fill=fill)
     except Exception as exc:
         logger.warning("AddPass strip prepare failed: %s", type(exc).__name__)
         return ""
+    return _publish_png(png, suffix="strip")
+
+
+def publish_addpass_logo_png(
+    logo_source: str,
+    *,
+    logo_custom: bool,
+    base_url: str = "",
+) -> str:
+    """Готовит уменьшенный логотип PNG для AddPass customLogoURL."""
+    try:
+        if logo_custom and logo_source:
+            raw = load_pkpass_media(logo_source, base_url=base_url)
+        else:
+            raw = default_pkpass_logo(white=True)
+        if raw is None:
+            raw = default_pkpass_logo(white=True)
+        if raw is None:
+            return ""
+        kind = "logo_addpass_custom" if logo_custom else "logo_addpass_white"
+        png = _cached_process(raw, kind, png_logo_addpass)
+    except Exception as exc:
+        logger.warning("AddPass logo prepare failed: %s", type(exc).__name__)
+        return ""
+    return _publish_png(png, suffix="logo")
+
+
+def _publish_png(png: bytes, *, suffix: str) -> str:
+    from bonus.storage import public_media_url, store_public_png
+
     digest = hashlib.sha256(png).hexdigest()
-    filename = f"{digest}_strip.png"
+    filename = f"{digest}_{suffix}.png"
     try:
         key = store_public_png(png, filename)
     except Exception as exc:
-        logger.warning("AddPass strip publish failed: %s", type(exc).__name__)
+        logger.warning("AddPass %s publish failed: %s", suffix, type(exc).__name__)
         return ""
     return public_media_url(key)
 
@@ -123,11 +152,10 @@ def _prepare_strip(source: str, *, base_url: str, fill: str = "#000000") -> byte
         raw = default_pkpass_strip()
     if raw is None:
         raise ValueError("default strip missing")
-    # Новый kind — сброс кеша старого center-crop strip.
-    fill_key = (fill or "#000000").strip().lstrip("#").casefold() or "000000"
+    # cover edge-to-edge; kind сбрасывает кеш letterbox contain.
     return _cached_process(
         raw,
-        f"strip_contain_{fill_key}",
+        "strip_cover",
         lambda payload: png_strip_walletwallet(payload, fill=fill),
     )
 

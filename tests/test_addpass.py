@@ -48,6 +48,9 @@ def test_build_addpass_body_matches_walletwallet_face() -> None:
         "bonus.addpass_payload.publish_addpass_strip_png",
         return_value="https://cdn.example/aabb_strip.png",
     ), patch(
+        "bonus.addpass_payload.publish_addpass_logo_png",
+        return_value="https://cdn.example/aabb_logo.png",
+    ), patch(
         "bonus.addpass_payload.wallet_date_layout",
         return_value="owner_label",
     ):
@@ -84,7 +87,7 @@ def test_build_addpass_body_matches_walletwallet_face() -> None:
     assert body["barcode"]["message"] == "3891-2271"
     assert body["barcode"]["label"] == "3891-2271"
     assert "qrCodeText" not in body
-    assert body["customLogoURL"] == "https://cdn.example/templates/logo.webp"
+    assert body["customLogoURL"] == "https://cdn.example/aabb_logo.png"
     assert body["stripImageURL"] == "https://cdn.example/aabb_strip.png"
     assert "stripURL" not in body
     assert "thumbnailURL" not in body
