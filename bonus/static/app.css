@@ -1073,47 +1073,46 @@ body.partners-dialog-open {
 
 .wallet-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  justify-content: center;
+  flex-direction: column;
   align-items: center;
+  gap: 8px;
   margin: 16px 0 0;
 }
 
+.wallet-actions-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
 .google-wallet-btn,
-.walletpasses-btn {
-  display: inline-flex;
-  line-height: 0;
-  border-radius: 8px;
-}
-
-.google-wallet-btn img,
-.walletpasses-btn img {
-  display: block;
-  width: min(200px, 100%);
-  height: auto;
-}
-
+.walletpasses-btn,
 .apple-wallet-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 48px;
+  line-height: 0;
   padding: 0;
   border-radius: 0;
   background: transparent;
   text-decoration: none;
+  flex: 0 0 auto;
 }
 
+.google-wallet-btn img,
+.walletpasses-btn img,
 .apple-wallet-btn img {
   display: block;
-  width: min(151px, 100%);
-  height: auto;
+  height: 40px;
+  width: auto;
+  max-width: none;
 }
 
 .wallet-actions-note {
   display: block;
-  margin-top: 8px;
+  margin: 0;
   font-size: 13px;
   text-align: center;
   max-width: 280px;

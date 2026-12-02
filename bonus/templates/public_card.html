@@ -35,21 +35,23 @@
 {% if not card_is_expired %}
 {% if apple_wallet_enabled|default(false) and apple_wallet_href|default('')
    or walletpasses_enabled|default(false) and walletpasses_href|default('') %}
-<p class="wallet-actions wallet-actions-ios" id="wallet-actions" hidden>
-  {% if apple_wallet_enabled|default(false) and apple_wallet_href|default('') %}
-  <a class="apple-wallet-btn" href="{{ apple_wallet_href }}" rel="noopener">
-    <img src="/static/apple-add-to-wallet.svg" alt="Add to Apple Wallet" width="151" height="48">
-  </a>
-  {% if wallet_hint|default('') %}
-  <span class="wallet-actions-note muted">{{ wallet_hint }}</span>
+<div class="wallet-actions" id="wallet-actions" hidden>
+  <div class="wallet-actions-row">
+    {% if apple_wallet_enabled|default(false) and apple_wallet_href|default('') %}
+    <a class="apple-wallet-btn" href="{{ apple_wallet_href }}" rel="noopener">
+      <img src="/static/apple-add-to-wallet.svg?v={{ asset_v|default('1') }}" alt="Добавить в Apple Wallet" width="120" height="35">
+    </a>
+    {% endif %}
+    {% if walletpasses_enabled|default(false) and walletpasses_href|default('') %}
+    <a class="walletpasses-btn" href="{{ walletpasses_href }}" rel="noopener">
+      <img src="/static/walletpasses-badge.png?v={{ asset_v|default('1') }}" alt="Add to Wallet Passes" width="130" height="40">
+    </a>
+    {% endif %}
+  </div>
+  {% if apple_wallet_enabled|default(false) and wallet_hint|default('') %}
+  <p class="wallet-actions-note muted">{{ wallet_hint }}</p>
   {% endif %}
-  {% endif %}
-  {% if walletpasses_enabled|default(false) and walletpasses_href|default('') %}
-  <a class="walletpasses-btn" href="{{ walletpasses_href }}" rel="noopener">
-    <img src="https://www.walletpasses.io/badges/badge_web_black_en@2x.png" alt="Add to Wallet Passes" width="180" height="50">
-  </a>
-  {% endif %}
-</p>
+</div>
 {% endif %}
 {% include "_card_partners.html" %}
 {% set show_holder = false %}
