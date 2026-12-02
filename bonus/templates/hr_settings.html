@@ -180,18 +180,24 @@
       <label class="field">По
         <input type="datetime-local" name="ends_at" value="{{ debit_lock_ends_local|default('') }}">
       </label>
-      <fieldset class="stack" style="border:0;padding:0;margin:0">
+      <fieldset class="check-list" style="border:0;padding:0;margin:0">
         <p class="eyebrow">Шаблоны</p>
         {% for item in debit_lock_templates|default([]) %}
-        <label class="field"><input type="checkbox" name="template_id" value="{{ item.id }}" {% if item.id in (debit_lock_template_ids|default([])) %}checked{% endif %}> {{ item.name }}</label>
+        <label class="check-row">
+          <input type="checkbox" name="template_id" value="{{ item.id }}" {% if item.id in (debit_lock_template_ids|default([])) %}checked{% endif %}>
+          <span>{{ item.name }}</span>
+        </label>
         {% else %}
         <p class="muted">Нет шаблонов</p>
         {% endfor %}
       </fieldset>
-      <fieldset class="stack" style="border:0;padding:0;margin:0">
+      <fieldset class="check-list" style="border:0;padding:0;margin:0">
         <p class="eyebrow">Сегменты</p>
         {% for item in debit_lock_segments|default([]) %}
-        <label class="field"><input type="checkbox" name="segment_id" value="{{ item.id }}" {% if item.id in (debit_lock_segment_ids|default([])) %}checked{% endif %}> {{ item.name }}</label>
+        <label class="check-row">
+          <input type="checkbox" name="segment_id" value="{{ item.id }}" {% if item.id in (debit_lock_segment_ids|default([])) %}checked{% endif %}>
+          <span>{{ item.name }}</span>
+        </label>
         {% else %}
         <p class="muted">Нет сегментов</p>
         {% endfor %}

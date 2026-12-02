@@ -344,12 +344,16 @@ def _load_signer(settings: Settings) -> tuple[Any, Any]:
         if key is None or cert is None:
             raise RuntimeError("P12 без ключа или сертификата Pass Type ID")
         return cert, key
-    cert_pem = settings.apple_pass_cert_pem.strip()
-    key_pem = settings.apple_pass_key_pem.strip()
+    cert_pem = _normalize_pem(settings.apple_pass_cert_pem)
+    key_pem = _normalize_pem(settings.apple_pass_key_pem)
     if not cert_pem and settings.apple_pass_cert_file.strip():
-        cert_pem = Path(settings.apple_pass_cert_file.strip()).read_text(encoding="utf-8")
+        cert_pem = _normalize_pem(
+            Path(settings.apple_pass_cert_file.strip()).read_text(encoding="utf-8")
+        )
     if not key_pem and settings.apple_pass_key_file.strip():
-        key_pem = Path(settings.apple_pass_key_file.strip()).read_text(encoding="utf-8")
+        key_pem = _normalize_pem(
+            Path(settings.apple_pass_key_file.strip()).read_text(encoding="utf-8")
+        )
     if not cert_pem or not key_pem:
         raise RuntimeError("Нет APPLE_PASS_CERT_PEM / APPLE_PASS_KEY_PEM или P12")
     cert = x509.load_pem_x509_certificate(cert_pem.encode("utf-8"))
@@ -360,11 +364,11 @@ def _load_signer(settings: Settings) -> tuple[Any, Any]:
 def _load_wwdr(settings: Settings) -> Any | None:
     from cryptography import x509
 
-    pem = settings.apple_wwdr_pem.strip()
+    pem = _normalize_pem(settings.apple_wwdr_pem)
     if not pem and settings.apple_wwdr_file.strip():
         path = Path(settings.apple_wwdr_file.strip())
         if path.is_file():
-            pem = path.read_text(encoding="utf-8")
+            pem = _normalize_pem(path.read_text(encoding="utf-8"))
     if not pem:
         return None
     return x509.load_pem_x509_certificate(pem.encode("utf-8"))
@@ -373,11 +377,21 @@ def _load_wwdr(settings: Settings) -> Any | None:
 def _has_signing_material(settings: Settings) -> bool:
     if settings.apple_pass_p12_file.strip() and Path(settings.apple_pass_p12_file.strip()).is_file():
         return True
-    if settings.apple_pass_cert_pem.strip() and settings.apple_pass_key_pem.strip():
+    if _normalize_pem(settings.apple_pass_cert_pem) and _normalize_pem(settings.apple_pass_key_pem):
         return True
     cert_file = settings.apple_pass_cert_file.strip()
     key_file = settings.apple_pass_key_file.strip()
     return bool(cert_file and key_file and Path(cert_file).is_file() and Path(key_file).is_file())
+
+
+def _normalize_pem(raw: str) -> str:
+    """PEM из env: снимает кавычки и превращает литералы \\n в переводы строк."""
+    text = (raw or "").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
+        text = text[1:-1].strip()
+    if "\\n" in text and "\n" not in text:
+        text = text.replace("\\n", "\n")
+    return text.strip()
 
 
 def _normalize_hex(color: str) -> str:
