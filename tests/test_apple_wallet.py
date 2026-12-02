@@ -60,8 +60,9 @@ def test_build_pass_json_from_template() -> None:
     assert back["Действует до"]["value"] == "31.12.2026"
     assert back["Карта онлайн"]["value"] == "https://bonus.example/c/tok"
     assert back["Номер карты"]["value"] == "1234-5678"
-    assert back["Разработано"]["value"] == "Kognium"
-    assert back["Разработано"]["attributedValue"] == '<a href="https://cognium.ru">Kognium</a>'
+    brand = "Когниум — Бюро Технологических Решений"
+    assert back["Разработано"]["value"] == brand
+    assert back["Разработано"]["attributedValue"] == f'<a href="https://cognium.ru">{brand}</a>'
     assert "MR-00004" not in {item["value"] for item in body["storeCard"]["backFields"]}
 
 

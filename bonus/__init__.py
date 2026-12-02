@@ -1,3 +1,3 @@
 """Teams Bonus — корпоративные сертификаты (замена Statix Bonus)."""
 
-__version__ = "1.2.99-strip-credit"
+__version__ = "1.2.100-strip-width"

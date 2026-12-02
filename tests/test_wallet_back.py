@@ -19,7 +19,6 @@ def test_build_wallet_back_fields_core() -> None:
     settings = Settings(
         app_public_url="https://bonus.example",
         wallet_team_url="cognium.ru",
-        wallet_team_name="Kognium",
     )
     fields = build_wallet_back_fields(
         cert,
@@ -31,8 +30,9 @@ def test_build_wallet_back_fields_core() -> None:
     assert by_label["Карта онлайн"]["value"] == "https://bonus.example/c/tok-1"
     assert by_label["Номер карты"]["value"] == "3891-2271"
     team = by_label["Разработано"]
-    assert team["value"] == "Kognium"
-    assert team["attributedValue"] == '<a href="https://cognium.ru">Kognium</a>'
+    brand = "Когниум — Бюро Технологических Решений"
+    assert team["value"] == brand
+    assert team["attributedValue"] == f'<a href="https://cognium.ru">{brand}</a>'
     assert "Карты разработаны командой" not in by_label
     assert "Организация" not in by_label
     assert "MR-00011" not in {item["value"] for item in fields}
@@ -64,14 +64,12 @@ def test_apple_back_fields_have_keys_and_attributed_team() -> None:
     fields = apple_back_fields_with_keys(
         cert,
         base_url="https://bonus.example",
-        settings=Settings(
-            wallet_team_url="https://example.org",
-            wallet_team_name="Kognium",
-        ),
+        settings=Settings(wallet_team_url="https://example.org"),
     )
     assert fields[0]["key"] == "back0"
     assert fields[0]["label"] == "Карта онлайн"
     team = fields[-1]
+    brand = "Когниум — Бюро Технологических Решений"
     assert team["label"] == "Разработано"
-    assert team["value"] == "Kognium"
-    assert team["attributedValue"] == '<a href="https://example.org">Kognium</a>'
+    assert team["value"] == brand
+    assert team["attributedValue"] == f'<a href="https://example.org">{brand}</a>'

@@ -11,7 +11,8 @@ from bonus.values import format_short_code
 _CARD_URL_MAX = 400
 _DEBIT_CODE_MAX = 40
 _TEAM_URL_MAX = 200
-_TEAM_BRAND_MAX = 40
+_TEAM_BRAND_MAX = 80
+_DEFAULT_TEAM_BRAND = "Когниум — Бюро Технологических Решений"
 _DATE_MAX = 32
 
 
@@ -86,9 +87,9 @@ def _team_credit_field(settings: Settings) -> dict[str, str] | None:
 def _team_brand_name(settings: Settings) -> str:
     """Имя разработчика на обороте (не organizationName ресторана)."""
     explicit = (getattr(settings, "wallet_team_name", "") or "").strip()
-    if explicit:
+    if explicit and explicit.lower() not in {"kognium", "cognium"}:
         return explicit[:_TEAM_BRAND_MAX]
-    return "Kognium"
+    return _DEFAULT_TEAM_BRAND[:_TEAM_BRAND_MAX]
 
 
 def _card_page_url(

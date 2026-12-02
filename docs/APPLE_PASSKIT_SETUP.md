@@ -32,7 +32,7 @@ APPLE_WWDR_FILE=/path/to/wwdr.pem
 APP_PUBLIC_URL=https://ваш-домен
 WALLET_PROVIDER=local
 WALLET_TEAM_URL=https://cognium.ru
-WALLET_TEAM_NAME=Kognium
+WALLET_TEAM_NAME=Когниум — Бюро Технологических Решений
 ```
 
 `APP_PUBLIC_URL` обязателен: в pass попадает `webServiceURL=https://ваш-домен/passkit` — без этого iPhone не зарегистрируется на обновления.

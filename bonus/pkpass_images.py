@@ -115,13 +115,19 @@ def png_strip_apple(
     *,
     fill: str = "#000000",
 ) -> bytes:
-    """Strip целиком (contain), без center-crop; поля заливаются цветом карты."""
+    """Strip на всю ширину карты: scale по ширине; сверху/снизу crop или заливка."""
     img = Image.open(BytesIO(raw)).convert("RGBA")
-    fitted = ImageOps.contain(img, size, Image.Resampling.LANCZOS)
+    target_w, target_h = size
+    scale = target_w / max(1, img.width)
+    new_h = max(1, int(round(img.height * scale)))
+    resized = img.resize((target_w, new_h), Image.Resampling.LANCZOS)
+    if new_h == target_h:
+        return _to_png(resized)
+    if new_h > target_h:
+        top = (new_h - target_h) // 2
+        return _to_png(resized.crop((0, top, target_w, top + target_h)))
     canvas = Image.new("RGBA", size, _rgba_fill(fill))
-    ox = (size[0] - fitted.width) // 2
-    oy = (size[1] - fitted.height) // 2
-    canvas.paste(fitted, (ox, oy), fitted)
+    canvas.paste(resized, (0, (target_h - new_h) // 2), resized)
     return _to_png(canvas)
 
 

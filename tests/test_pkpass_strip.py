@@ -23,19 +23,22 @@ def test_png_strip_walletwallet_is_edge_to_edge_cover() -> None:
     assert out.getpixel((1124, 216)) != (0x11, 0x22, 0x33)
 
 
-def test_png_strip_apple_contains_full_image() -> None:
-    """Локальный Apple strip — contain: картинка целиком, поля цветом карты."""
-    # Широкий баннер в узкий кадр 375×123 → поля сверху/снизу.
+def test_png_strip_apple_fills_full_width() -> None:
+    """Локальный Apple strip — на всю ширину, без полей слева/справа."""
+    # Широкий баннер → scale по ширине, поля только сверху/снизу.
     src = Image.new("RGB", (900, 200), (10, 20, 30))
-    src.putpixel((0, 0), (255, 0, 0))
-    src.putpixel((899, 199), (0, 255, 0))
+    src.putpixel((0, 100), (255, 0, 0))
+    src.putpixel((899, 100), (0, 255, 0))
     buf = BytesIO()
     src.save(buf, format="PNG")
     out = Image.open(BytesIO(png_strip_apple(buf.getvalue(), (375, 123), fill="#112233")))
     assert out.size == (375, 123)
-    # Углы кадра — заливка, не crop исходника.
+    mid_y = 123 // 2
+    left = out.getpixel((0, mid_y))[:3]
+    right = out.getpixel((374, mid_y))[:3]
+    assert left != (0x11, 0x22, 0x33)
+    assert right != (0x11, 0x22, 0x33)
     assert out.getpixel((0, 0))[:3] == (0x11, 0x22, 0x33)
-    assert out.getpixel((374, 122))[:3] == (0x11, 0x22, 0x33)
 
 
 def test_png_logo_addpass_is_smaller_than_full_slot() -> None:
