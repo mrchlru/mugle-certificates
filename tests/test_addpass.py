@@ -76,6 +76,7 @@ def test_build_addpass_body_matches_walletwallet_face() -> None:
     assert "primaryText" not in body
     assert body["passStyle"] == "storeCard"
     assert body["logoText"] == WALLET_API_LOGO_TEXT
+    assert body["labelColor"] == "#FFFFFF"
     assert body["description"] == "Бонус"
     assert body["headerLabelRight"] == "Баланс"
     assert body["headerTextRight"]

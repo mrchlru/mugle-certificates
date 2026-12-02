@@ -51,6 +51,7 @@ def _wallet_ui(db: Session, certificate: Certificate, base: str) -> dict:
     if pilot.get("apple_wallet_enabled"):
         from bonus.wallet_queue import enqueue_wallet_update
 
+        # Очередь + JS-prefetch на public_card: pass готовится, пока смотрят карту.
         enqueue_wallet_update(db, certificate.id)
         return pilot
     if not certificate_shows_wallet_buttons(db, certificate):

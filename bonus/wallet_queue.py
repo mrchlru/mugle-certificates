@@ -110,10 +110,16 @@ def _run_one_job() -> bool:
             return True
         from bonus.config import get_settings
         from bonus.wallet_service import active_wallet_pass, ensure_wallet_pass
+        from bonus.wallet_sources import WalletSource, resolve_active_wallet_source
 
         base_url = (get_settings().app_public_url or "").strip()
         pass_row = active_wallet_pass(db, certificate.id)
-        if pass_row is None or not (pass_row.serial or "").strip():
+        # AddPass не умеет push-update: точечный ensure (rebuild при смене хэша).
+        if (
+            resolve_active_wallet_source(db) is WalletSource.addpass
+            or pass_row is None
+            or not (pass_row.serial or "").strip()
+        ):
             job.status = "running"
             job.updated_at = _utcnow()
             db.commit()

@@ -685,6 +685,146 @@ def settings_debit_code_test_push(
     return RedirectResponse("/hr/settings#debit-code", status_code=303)
 
 
+@router.post("/hr/settings/debit-lock")
+async def settings_debit_lock(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin)),
+):
+    """Период блокировки списаний по шаблонам/сегментам."""
+    from bonus.debit_lock import parse_msk_datetime_local, save_debit_lock
+
+    form = await request.form()
+    try:
+        guard_csrf(request, str(form.get("csrf_token") or ""))
+        enabled = str(form.get("enabled") or "0") == "1"
+        start = parse_msk_datetime_local(str(form.get("starts_at") or ""))
+        end = parse_msk_datetime_local(str(form.get("ends_at") or ""))
+        if enabled and (start is None or end is None):
+            raise BonusError("Укажите начало и конец периода")
+        if enabled and start is not None and end is not None and end <= start:
+            raise BonusError("Конец периода должен быть позже начала")
+        template_ids = [
+            int(item)
+            for item in form.getlist("template_id")
+            if str(item).isdigit() and int(item) > 0
+        ]
+        segment_ids = [
+            int(item)
+            for item in form.getlist("segment_id")
+            if str(item).isdigit() and int(item) > 0
+        ]
+        if enabled and not template_ids and not segment_ids:
+            raise BonusError("Выберите шаблон и/или сегмент")
+        save_debit_lock(
+            db,
+            enabled=enabled,
+            starts_at=start,
+            ends_at=end,
+            template_ids=template_ids,
+            segment_ids=segment_ids,
+        )
+        write_audit(
+            db,
+            actor=user,
+            action=AuditAction.debit_code_settings,
+            summary="Блокировка списаний",
+            detail=f"enabled={enabled} templates={template_ids} segments={segment_ids}",
+        )
+    except (BonusError, ValueError) as exc:
+        flash(request, str(getattr(exc, "message", exc)), "bad")
+    else:
+        flash(request, "Блокировка списаний сохранена")
+    return RedirectResponse("/hr/settings#debit-lock", status_code=303)
+
+
+@router.post("/hr/settings/debit-lock-clear")
+def settings_debit_lock_clear(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin)),
+    csrf_token: str = Form(""),
+):
+    """Разблокировать все карты (выключить период)."""
+    from bonus.debit_lock import clear_debit_lock
+
+    try:
+        guard_csrf(request, csrf_token)
+        clear_debit_lock(db)
+        write_audit(
+            db,
+            actor=user,
+            action=AuditAction.debit_code_settings,
+            summary="Блокировка списаний выключена",
+            detail="unlock-all",
+        )
+    except BonusError as exc:
+        flash(request, exc.message, "bad")
+    else:
+        flash(request, "Списания разблокированы")
+    return RedirectResponse("/hr/settings#debit-lock", status_code=303)
+
+
+@router.post("/hr/settings/debit-lock-search")
+def settings_debit_lock_search(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin)),
+    q: str = Form(""),
+    csrf_token: str = Form(""),
+):
+    """Поиск карты для точечной разблокировки."""
+    del user
+    try:
+        guard_csrf(request, csrf_token)
+    except BonusError as exc:
+        flash(request, exc.message, "bad")
+        return RedirectResponse("/hr/settings#debit-lock", status_code=303)
+    from bonus.debit_lock import search_certificates_for_debit_lock
+
+    rows = search_certificates_for_debit_lock(db, q)
+    return _render_settings(
+        request,
+        db,
+        debit_lock_query=q.strip(),
+        debit_lock_hits=rows,
+    )
+
+
+@router.post("/hr/settings/debit-lock-exempt")
+def settings_debit_lock_exempt(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin)),
+    certificate_id: str = Form(""),
+    exempt: str = Form("1"),
+    csrf_token: str = Form(""),
+):
+    """Точечная разблокировка / снятие исключения."""
+    from bonus.debit_lock import set_certificate_debit_lock_exempt
+    from bonus.models import Certificate
+
+    try:
+        guard_csrf(request, csrf_token)
+        cert_id = int(certificate_id or "0")
+        cert = db.get(Certificate, cert_id)
+        if cert is None or cert.is_deleted:
+            raise BonusError("Карта не найдена")
+        set_certificate_debit_lock_exempt(db, cert, exempt=exempt == "1")
+        write_audit(
+            db,
+            actor=user,
+            action=AuditAction.debit_code_settings,
+            summary="Точечная разблокировка списания",
+            detail=f"cert={cert.public_number} exempt={exempt == '1'}",
+        )
+    except (BonusError, ValueError) as exc:
+        flash(request, str(getattr(exc, "message", exc)), "bad")
+    else:
+        flash(request, "Карта обновлена")
+    return RedirectResponse("/hr/settings#debit-lock", status_code=303)
+
+
 @router.post("/hr/settings/login-unblock")
 def settings_login_unblock(
     request: Request,
@@ -2070,20 +2210,34 @@ def export_unmark(
 def _render_settings(request: Request, db: Session, **extra):
     """Общий рендер страницы Настройки (кошельки, импорты, Sheets)."""
     from bonus.accrual_diag import daily_accrual_diagnostic
-    from bonus.iiko_monitor import build_settings_kassy_summary
+    from bonus.debit_lock import format_msk_datetime_local, parse_id_csv
     from bonus.login_guard import list_blocked_attempts
     from bonus.sheets_queue import queue_stats
     from bonus.sheets_sync import sheets_credentials_error
     from bonus.wallet_provider import wallet_provider_diagnostics
 
+    settings_row = get_app_settings(db)
     return render(
         request,
         "hr_settings.html",
         section="settings",
         wallet_buttons_enabled=wallet_buttons_enabled(db),
         wallet_pilot_enabled=wallet_access_controls_enabled(db),
-        app_settings=get_app_settings(db),
-        kassy_summary=build_settings_kassy_summary(db),
+        app_settings=settings_row,
+        debit_lock_starts_local=format_msk_datetime_local(
+            getattr(settings_row, "debit_lock_starts_at", None)
+        ),
+        debit_lock_ends_local=format_msk_datetime_local(
+            getattr(settings_row, "debit_lock_ends_at", None)
+        ),
+        debit_lock_template_ids=set(
+            parse_id_csv(getattr(settings_row, "debit_lock_template_ids", "") or "")
+        ),
+        debit_lock_segment_ids=set(
+            parse_id_csv(getattr(settings_row, "debit_lock_segment_ids", "") or "")
+        ),
+        debit_lock_templates=list_templates(db, active_only=False),
+        debit_lock_segments=list_segments(db, active_only=False),
         sheets_queue=queue_stats(db),
         sheets_credentials_error=sheets_credentials_error(),
         blocked_logins=list_blocked_attempts(db),

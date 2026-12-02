@@ -49,7 +49,8 @@ def build_addpass_body(
         "description": (settings.apple_pass_description or "Бонус")[:80],
         "backgroundColor": _hex_color(ctx.color, fallback="#00A8A8"),
         "foregroundColor": "#FFFFFF",
-        "labelColor": "#C8C8C8",
+        # Подписи (Баланс / Владелец / Скидка) — белые, как текст значений.
+        "labelColor": "#FFFFFF",
         # Code128: message — значение для сканера, label — подпись под штрихкодом.
         "barcode": {
             "format": "code128",

@@ -270,6 +270,7 @@ def debit_certificate(
         amount,
         parts=parts or None,
         enforce_weekdays=enforce_weekdays,
+        db=db,
     )
     if certificate.is_deleted:
         raise BonusError("Сертификат удалён")
@@ -1710,6 +1711,7 @@ def _ensure_can_debit(
     *,
     parts: list[CertificatePart] | None = None,
     enforce_weekdays: bool = True,
+    db: Session | None = None,
 ) -> None:
     from bonus.weekdays import allows_weekday, days_label
 
@@ -1719,6 +1721,11 @@ def _ensure_can_debit(
         raise BonusError("Сертификат заблокирован")
     if certificate.expires_on is not None and certificate.expires_on < today_msk():
         raise BonusError("Срок сертификата истёк")
+    if db is not None:
+        from bonus.debit_lock import certificate_debit_locked, debit_lock_error_message
+
+        if certificate_debit_locked(db, certificate):
+            raise BonusError(debit_lock_error_message())
     if parts is not None:
         if enforce_weekdays and parts:
             primary = min(parts, key=lambda part: (part.sort_order, part.id))
@@ -1959,6 +1966,10 @@ def debit_for_iiko(
         raise BonusError("Сертификат заблокирован")
     if certificate.expires_on is not None and certificate.expires_on < today_msk():
         raise BonusError("Срок сертификата истёк")
+    from bonus.debit_lock import certificate_debit_locked, debit_lock_error_message
+
+    if certificate_debit_locked(db, certificate):
+        raise BonusError(debit_lock_error_message())
     if amount <= 0:
         raise BonusError("Сумма списания должна быть больше нуля")
     parts = list_parts(db, certificate.id)

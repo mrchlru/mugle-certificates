@@ -166,44 +166,85 @@
     </form>
   </section>
 
-  <section class="design-panel design-wallet-settings" style="margin-top: 20px;" id="iiko-kassy">
+  <section class="design-panel design-wallet-settings" style="margin-top: 20px;" id="debit-lock">
     <header class="design-panel-head">
-      <h2>Кассы iiko (Teams Bonus)</h2>
+      <h2>Блокировка списаний</h2>
     </header>
-    <p class="muted design-hint">
-      Рестораны попадают сюда автоматически после первого heartbeat с кассы (имя из iiko).
-      Подробная таблица по каждой кассе — <a class="text-link" href="/hr/kassy">«Кассы»</a>.
-    </p>
-    {% if kassy_summary %}
-    <p class="muted">
-      Касс на связи: {{ kassy_summary.counts.total|default(0) }}
-      · в норме: {{ kassy_summary.counts.ok|default(0) }}
-      · внимание: {{ kassy_summary.counts.warn|default(0) }}
-      · проблема: {{ kassy_summary.counts.bad|default(0) }}
-      · нет связи: {{ kassy_summary.counts.offline|default(0) }}
-    </p>
-    <h3 class="eyebrow">Рестораны с касс</h3>
-    {% if kassy_summary.connected %}
-    <div class="table-wrap">
+    <form method="post" action="/hr/settings/debit-lock" class="design-create stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label class="switch">
+        <input type="checkbox" name="enabled" value="1" {% if app_settings.debit_lock_enabled|default(false) %}checked{% endif %}>
+        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+        <span class="switch-copy">Включено</span>
+      </label>
+      <label class="field">С
+        <input type="datetime-local" name="starts_at" value="{{ debit_lock_starts_local|default('') }}">
+      </label>
+      <label class="field">По
+        <input type="datetime-local" name="ends_at" value="{{ debit_lock_ends_local|default('') }}">
+      </label>
+      <fieldset class="stack" style="border:0;padding:0;margin:0">
+        <p class="eyebrow">Шаблоны</p>
+        {% for item in debit_lock_templates|default([]) %}
+        <label class="field"><input type="checkbox" name="template_id" value="{{ item.id }}" {% if item.id in (debit_lock_template_ids|default([])) %}checked{% endif %}> {{ item.name }}</label>
+        {% else %}
+        <p class="muted">Нет шаблонов</p>
+        {% endfor %}
+      </fieldset>
+      <fieldset class="stack" style="border:0;padding:0;margin:0">
+        <p class="eyebrow">Сегменты</p>
+        {% for item in debit_lock_segments|default([]) %}
+        <label class="field"><input type="checkbox" name="segment_id" value="{{ item.id }}" {% if item.id in (debit_lock_segment_ids|default([])) %}checked{% endif %}> {{ item.name }}</label>
+        {% else %}
+        <p class="muted">Нет сегментов</p>
+        {% endfor %}
+      </fieldset>
+      <button class="btn" type="submit">Сохранить</button>
+    </form>
+    <form method="post" action="/hr/settings/debit-lock-clear" class="design-create" style="margin-top:12px">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button class="btn soft" type="submit">Разблокировать все</button>
+    </form>
+    <form method="post" action="/hr/settings/debit-lock-search" class="design-create" style="margin-top:16px">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label class="field">Карта
+        <input name="q" value="{{ debit_lock_query|default('') }}" placeholder="MR-… / код / ФИО" autocomplete="off">
+      </label>
+      <button class="btn soft" type="submit">Найти</button>
+    </form>
+    {% if debit_lock_hits is defined and debit_lock_hits %}
+    <div class="table-wrap" style="margin-top:12px">
       <table>
-        <thead>
-          <tr><th>Ресторан</th><th>Касс</th><th>Статус</th><th>Последний сигнал</th></tr>
-        </thead>
+        <thead><tr><th>Карта</th><th>Владелец</th><th></th></tr></thead>
         <tbody>
-          {% for row in kassy_summary.connected %}
+          {% for cert in debit_lock_hits %}
           <tr>
-            <td>{{ row.name }}</td>
-            <td>{{ row.terminals }}</td>
-            <td><span class="tag {{ row.status_css }}">{{ row.status_label }}</span><br><small>{{ row.status_reason }}</small></td>
-            <td>{{ row.last_seen_label }}</td>
+            <td>{{ cert.public_number }}</td>
+            <td>{{ cert.holder.full_name if cert.holder else '—' }}</td>
+            <td>
+              {% if cert.debit_lock_exempt %}
+              <form method="post" action="/hr/settings/debit-lock-exempt" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf }}">
+                <input type="hidden" name="certificate_id" value="{{ cert.id }}">
+                <input type="hidden" name="exempt" value="0">
+                <button class="text-link" type="submit">Снять исключение</button>
+              </form>
+              {% else %}
+              <form method="post" action="/hr/settings/debit-lock-exempt" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf }}">
+                <input type="hidden" name="certificate_id" value="{{ cert.id }}">
+                <input type="hidden" name="exempt" value="1">
+                <button class="text-link" type="submit">Разблокировать</button>
+              </form>
+              {% endif %}
+            </td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-    {% else %}
-    <p class="muted">Пока нет сигналов с касс — установите плагин Teams Bonus на iikoFront и перезапустите кассу.</p>
-    {% endif %}
+    {% elif debit_lock_query|default('') %}
+    <p class="muted">Ничего не найдено</p>
     {% endif %}
   </section>
 

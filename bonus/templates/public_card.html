@@ -82,6 +82,14 @@
   } else {
     box.hidden = false;
   }
+  // Пока пользователь смотрит карту — заранее готовим .pkpass (точечно).
+  var token = {{ card.token|tojson }};
+  if (token && (apple || passes)) {
+    fetch("/c/" + encodeURIComponent(token) + "/wallet.pkpass", {
+      credentials: "same-origin",
+      cache: "no-store"
+    }).catch(function () {});
+  }
 })();
 </script>
 {% endif %}

@@ -176,16 +176,10 @@ def serve_cached_or_fresh_pkpass(
     *,
     base_url: str,
 ) -> Response:
-    """Отдаёт .pkpass из кэша или выпускает pass и отдаёт файл."""
+    """Отдаёт .pkpass: точечный ensure (rebuild при смене макета), затем кэш/файл."""
     if not certificate_wallet_visible(db, certificate):
         return Response(status_code=404)
-    cached = load_cached_pkpass(certificate.id)
-    if cached:
-        return Response(
-            content=cached,
-            media_type="application/vnd.apple.pkpass",
-            headers={"Content-Disposition": f'attachment; filename="{PKPASS_NAME}"'},
-        )
+    # Сначала ensure: при смене payload_hash пересоберём только эту карту.
     row = ensure_wallet_pass(db, certificate, base_url=base_url)
     cached = load_cached_pkpass(certificate.id)
     if cached:
@@ -225,32 +219,28 @@ def serve_wallet_pass(
             status_code=429,
             media_type="text/plain; charset=utf-8",
         )
-    row = active_wallet_pass(db, certificate.id)
-    if row is not None:
-        share = (row.share_url or "").strip()
-        if share:
-            _audit_issue(db, certificate, "redirect", actor_id)
-            _rate_limit_record(db, certificate.id, client_key)
-            return RedirectResponse(share, status_code=302)
-        cached = load_cached_pkpass(certificate.id)
-        if cached:
-            _audit_issue(db, certificate, "cached-pkpass", actor_id)
-            _rate_limit_record(db, certificate.id, client_key)
-            return Response(
-                content=cached,
-                media_type="application/vnd.apple.pkpass",
-                headers={"Content-Disposition": f'attachment; filename="{PKPASS_NAME}"'},
-            )
+    # Точечный ensure: готовый pass сразу, иначе выпуск; при смене хэша — rebuild.
+    had_row = active_wallet_pass(db, certificate.id) is not None
     row = ensure_wallet_pass(db, certificate, base_url=base_url)
     if row is not None:
         share = (row.share_url or "").strip()
         if share:
-            _audit_issue(db, certificate, "created-redirect", actor_id)
+            _audit_issue(
+                db,
+                certificate,
+                "redirect" if had_row else "created-redirect",
+                actor_id,
+            )
             _rate_limit_record(db, certificate.id, client_key)
             return RedirectResponse(share, status_code=302)
         cached = load_cached_pkpass(certificate.id)
         if cached:
-            _audit_issue(db, certificate, "created-pkpass", actor_id)
+            _audit_issue(
+                db,
+                certificate,
+                "cached-pkpass" if had_row else "created-pkpass",
+                actor_id,
+            )
             _rate_limit_record(db, certificate.id, client_key)
             return Response(
                 content=cached,

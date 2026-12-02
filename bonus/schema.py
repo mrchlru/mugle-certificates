@@ -59,6 +59,10 @@ def ensure_schema(engine: Engine) -> None:
             statements.append(
                 "ALTER TABLE certificates ADD COLUMN wallet_allowed BOOLEAN DEFAULT FALSE"
             )
+        if "debit_lock_exempt" not in columns:
+            statements.append(
+                "ALTER TABLE certificates ADD COLUMN debit_lock_exempt BOOLEAN DEFAULT FALSE"
+            )
     if "app_settings" not in tables:
         statements.append(
             """
@@ -238,6 +242,26 @@ def ensure_schema(engine: Engine) -> None:
         if "wallet_branding_degraded" not in settings_cols:
             statements.append(
                 "ALTER TABLE app_settings ADD COLUMN wallet_branding_degraded BOOLEAN DEFAULT FALSE"
+            )
+        if "debit_lock_enabled" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN debit_lock_enabled BOOLEAN DEFAULT FALSE"
+            )
+        if "debit_lock_starts_at" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN debit_lock_starts_at TIMESTAMP"
+            )
+        if "debit_lock_ends_at" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN debit_lock_ends_at TIMESTAMP"
+            )
+        if "debit_lock_template_ids" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN debit_lock_template_ids VARCHAR(500) DEFAULT ''"
+            )
+        if "debit_lock_segment_ids" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN debit_lock_segment_ids VARCHAR(500) DEFAULT ''"
             )
     if "wallet_passes" not in tables:
         statements.append(
@@ -518,9 +542,12 @@ def _ensure_app_settings_row(engine: Engine) -> None:
                     debit_code_min_amount,
                     debit_code_ttl_sec,
                     debit_code_max_attempts,
-                    debit_code_on_failure
+                    debit_code_on_failure,
+                    debit_lock_enabled,
+                    debit_lock_template_ids,
+                    debit_lock_segment_ids
                 )
-                SELECT 1, FALSE, FALSE, FALSE, 'walletwallet', FALSE, FALSE, FALSE, FALSE, 'marked', 0, 120, 3, 'deny'
+                SELECT 1, FALSE, FALSE, FALSE, 'walletwallet', FALSE, FALSE, FALSE, FALSE, 'marked', 0, 120, 3, 'deny', FALSE, '', ''
                 WHERE NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 1)
                 """
             )

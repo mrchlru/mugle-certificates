@@ -226,6 +226,8 @@ class Certificate(Base):
     # Доступ к Apple Wallet через WalletWallet (пилот).
     wallet_allowed: Mapped[bool] = mapped_column(default=False)
     require_debit_code: Mapped[bool] = mapped_column(default=False)
+    # Исключение из периода блокировки списаний.
+    debit_lock_exempt: Mapped[bool] = mapped_column(default=False, server_default="0")
     issued_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: _utcnow())
 
@@ -298,6 +300,22 @@ class AppSettings(Base):
     debit_code_ttl_sec: Mapped[int] = mapped_column(Integer, default=120)
     debit_code_max_attempts: Mapped[int] = mapped_column(Integer, default=3)
     debit_code_on_failure: Mapped[str] = mapped_column(String(16), default="deny")
+    # Временная блокировка списаний (Новый год и т.п.).
+    debit_lock_enabled: Mapped[bool] = mapped_column(default=False, server_default="0")
+    debit_lock_starts_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    debit_lock_ends_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    debit_lock_template_ids: Mapped[str] = mapped_column(
+        String(500), default="", server_default=""
+    )
+    debit_lock_segment_ids: Mapped[str] = mapped_column(
+        String(500), default="", server_default=""
+    )
 
 
 class IikoTerminal(Base):
