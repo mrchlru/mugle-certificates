@@ -80,6 +80,25 @@ def branding_source_digest(ctx: WalletCardContext) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
+def publish_addpass_strip_png(strip_source: str, *, base_url: str = "") -> str:
+    """Готовит strip PNG 1125×432 и публикует; возвращает ключ media/S3."""
+    from bonus.storage import public_media_url, store_public_png
+
+    try:
+        png = _prepare_strip(strip_source, base_url=base_url)
+    except Exception as exc:
+        logger.warning("AddPass strip prepare failed: %s", type(exc).__name__)
+        return ""
+    digest = hashlib.sha256(png).hexdigest()
+    filename = f"{digest}_strip.png"
+    try:
+        key = store_public_png(png, filename)
+    except Exception as exc:
+        logger.warning("AddPass strip publish failed: %s", type(exc).__name__)
+        return ""
+    return public_media_url(key)
+
+
 def _prepare_logo(ctx: WalletCardContext, *, base_url: str) -> bytes:
     if ctx.logo_custom and ctx.logo_source:
         raw = load_pkpass_media(ctx.logo_source, base_url=base_url)

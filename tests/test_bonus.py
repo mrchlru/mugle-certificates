@@ -137,6 +137,36 @@ def test_monthly_reset_burns_leftover_and_restores_nominal() -> None:
         )
     ).all()
     assert len(markers) == 1
+    # Журнал: полное начисление номинала, не нетто (номинал − остаток).
+    assert markers[0].amount == 1_000_000
+
+
+def test_monthly_reset_unused_balance_credits_full_nominal() -> None:
+    """Если остаток не тратили — burn всего номинала и credit снова полного номинала."""
+    db = _db()
+    hr = _person(db, "hr", Role.hr)
+    issued = issue_certificate(db, _draft(1_100_000), hr)
+    assert issued.certificate.balance == 1_100_000
+    reset_monthly_balance(db, issued.certificate, "Автоначисление: ежемесячно 2026-12")
+    assert issued.certificate.balance == 1_100_000
+    burns = db.scalars(
+        select(Transaction).where(
+            Transaction.certificate_id == issued.certificate.id,
+            Transaction.tx_type == TxType.burn,
+            Transaction.comment == "Сгорание остатка перед автоначислением",
+        )
+    ).all()
+    assert len(burns) == 1
+    assert burns[0].amount == 1_100_000
+    credits = db.scalars(
+        select(Transaction).where(
+            Transaction.certificate_id == issued.certificate.id,
+            Transaction.tx_type == TxType.credit,
+            Transaction.comment == "Автоначисление: ежемесячно 2026-12",
+        )
+    ).all()
+    assert len(credits) == 1
+    assert credits[0].amount == 1_100_000
 
 
 def test_monthly_accrual_skips_issue_month() -> None:

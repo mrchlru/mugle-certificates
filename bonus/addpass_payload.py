@@ -1,4 +1,4 @@
-"""JSON-тело для AddPass generate API (максимально близко к эталону WalletWallet)."""
+"""JSON-тело для AddPass generate API (storeCard rewards layout)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from bonus.pkpass_fields import (
 from bonus.pkpass_images import pkpass_organization_name
 from bonus.storage import public_media_url
 from bonus.values import format_short_code, format_wallet_balance_rubles
+from bonus.wallet_assets import publish_addpass_strip_png
 from bonus.wallet_context import resolve_wallet_card_context, wallet_holder_display_name
 
 _LOGO_TEXT_MAX = 23
@@ -25,6 +26,7 @@ _HEADER_LABEL_MAX = 13
 _HEADER_TEXT_MAX = 12
 _SECONDARY_MAX = 40
 _LABEL_MAX = 30
+_BARCODE_LABEL_MAX = 60
 
 
 def build_addpass_body(
@@ -35,27 +37,24 @@ def build_addpass_body(
     show_balance: bool,
     base_url: str = "",
 ) -> dict[str, Any]:
-    """Поля как у storeCard WalletWallet, в рамках generic-API AddPass."""
+    """Поля rewards storeCard AddPass: strip на всю ширину, Code128, баланс справа."""
     ctx = resolve_wallet_card_context(db, certificate)
     settings = get_settings()
     date_layout = wallet_date_layout(settings)
     code_label = format_short_code(certificate.short_code or "") or _barcode_digits(certificate)
     discount = int(ctx.discount_percent or certificate.discount_percent or 0)
     body: dict[str, Any] = {
-        # AddPass требует primaryText; у WW hero — strip, скидка во secondary.
-        "primaryText": "Бонус",
         # Как в WalletWallet: невидимый logoText, бренд только картинкой.
         "logoText": WALLET_API_LOGO_TEXT[:_LOGO_TEXT_MAX],
         "description": (settings.apple_pass_description or "Бонус")[:80],
         "backgroundColor": _hex_color(ctx.color, fallback="#00A8A8"),
         "foregroundColor": "#FFFFFF",
         "labelColor": "#C8C8C8",
-        # Code128 как у WalletWallet: message/altText — short_code с дефисами.
+        # Code128: message — значение для сканера, label — подпись под штрихкодом.
         "barcode": {
             "format": "code128",
             "message": code_label[:256],
-            "altText": code_label[:30],
-            "label": code_label[:30],
+            "label": code_label[:_BARCODE_LABEL_MAX],
         },
     }
     if show_balance:
@@ -77,17 +76,14 @@ def build_addpass_body(
     )
     if logo_url:
         body["customLogoURL"] = logo_url
-    # Эталон WW: strip → storeCard на всю ширину. У AddPass в доке только
-    # thumbnailURL (квадрат справа). Шлём stripURL; если сервис ещё не умеет —
-    # поле проигнорируют, thumbnail остаётся запасным.
-    strip_url = _absolute_https_url(
-        ctx.strip_source,
-        base_url=base_url,
-        fallback_static="wallet/strip.png",
-    )
+    strip_url = _store_card_strip_url(ctx.strip_source, base_url=base_url)
     if strip_url:
-        body["stripURL"] = strip_url
-        body["thumbnailURL"] = strip_url
+        # Official rewards layout: storeCard + stripImageURL (PNG 1125×432).
+        # Без primaryText — баннер без текстового оверлея.
+        body["passStyle"] = "storeCard"
+        body["stripImageURL"] = strip_url
+    else:
+        body["primaryText"] = "Бонус"
     back = _back_fields(db, certificate, holder, base_url=base_url, show_balance=show_balance)
     if back:
         body["backfields"] = back
@@ -167,6 +163,20 @@ def _back_fields(
     if number:
         fields.append({"label": "Номер карты", "value": number[:40]})
     return fields[:30]
+
+
+def _store_card_strip_url(strip_source: str, *, base_url: str) -> str:
+    """HTTPS URL PNG-баннера для stripImageURL (AddPass storeCard)."""
+    published = publish_addpass_strip_png(strip_source, base_url=base_url)
+    if published:
+        absolute = _join_public(published, base_url=base_url)
+        if absolute.startswith("https://"):
+            return absolute
+    return _absolute_https_url(
+        "",
+        base_url=base_url,
+        fallback_static="wallet/strip.png",
+    )
 
 
 def _barcode_digits(certificate: Certificate) -> str:

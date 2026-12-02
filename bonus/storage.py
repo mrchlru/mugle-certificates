@@ -103,7 +103,26 @@ def _storage_key(image_path: str) -> str:
     return cleaned.lstrip("/")
 
 
-def _put_s3(settings: Settings, key: str, payload: bytes) -> None:
+def store_public_png(payload: bytes, filename: str) -> str:
+    """Сохраняет PNG (для AddPass strip) и возвращает ключ/путь."""
+    key = _object_key(filename)
+    settings = get_settings()
+    if s3_enabled(settings):
+        _put_s3(settings, key, payload, content_type="image/png")
+        return key
+    path = _local_file(key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    return key
+
+
+def _put_s3(
+    settings: Settings,
+    key: str,
+    payload: bytes,
+    *,
+    content_type: str = _CONTENT_TYPE,
+) -> None:
     try:
         from botocore.exceptions import BotoCoreError, ClientError
     except ImportError as exc:
@@ -114,7 +133,7 @@ def _put_s3(settings: Settings, key: str, payload: bytes) -> None:
             Bucket=settings.s3_bucket,
             Key=key,
             Body=payload,
-            ContentType=_CONTENT_TYPE,
+            ContentType=content_type,
             CacheControl=_CACHE_CONTROL,
         )
     except (BotoCoreError, ClientError, OSError) as exc:

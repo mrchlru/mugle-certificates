@@ -473,7 +473,6 @@ def reset_part_balance(db: Session, part: CertificatePart, comment: str) -> None
     if certificate is None:
         raise BonusError("Сертификат не найден")
     text = comment.strip()[:300] or "Автоначисление"
-    balance_before = part.balance
     leftover = part.balance
     if leftover > 0:
         if not change_part_balance(db, part.id, -leftover):
@@ -492,39 +491,17 @@ def reset_part_balance(db: Session, part: CertificatePart, comment: str) -> None
             part_id=part.id,
         )
     db.refresh(part)
+    # В журнале — полная сумма начисления после сгорания, не нетто
+    # (номинал − остаток): burn и credit пишутся отдельно.
     target = max(0, part.nominal)
-    if part.balance != target:
-        delta = target - part.balance
-        if not change_part_balance(db, part.id, delta):
-            db.rollback()
-            raise BonusError("Не удалось выставить лимит автоначисления")
-        sync_certificate_totals(db, certificate.id)
-        db.refresh(certificate)
-    db.refresh(part)
-    net_credit = max(0, part.balance - balance_before)
-    if net_credit > 0:
-        _add_transaction(
-            db,
-            certificate_id=certificate.id,
-            actor_id=None,
-            tx_type=TxType.credit,
-            amount=net_credit,
-            balance_after=certificate.balance,
-            comment=text,
-            part_id=part.id,
-        )
-    else:
-        # Маркер периода (в т.ч. burn+дозаправка до номинала без чистого прироста).
-        _add_transaction(
-            db,
-            certificate_id=certificate.id,
-            actor_id=None,
-            tx_type=TxType.credit,
-            amount=0,
-            balance_after=certificate.balance,
-            comment=text,
-            part_id=part.id,
-        )
+    credit_amount = _top_up_part_to_nominal(db, part, certificate, target=target)
+    _add_accrual_ledger_credit(
+        db,
+        certificate=certificate,
+        part_id=part.id,
+        amount=credit_amount,
+        comment=text,
+    )
     db.commit()
     db.refresh(certificate)
     _sync_usage(db, certificate)
@@ -540,7 +517,6 @@ def reset_monthly_balance(db: Session, certificate: Certificate, comment: str) -
         reset_part_balance(db, parts[0], comment)
         return
     text = comment.strip()[:300] or "Автоначисление: ежемесячно"
-    balance_before = certificate.balance
     leftover = certificate.balance
     if leftover > 0:
         changed = _change_balance(db, certificate.id, -leftover, require_active=False)
@@ -558,6 +534,7 @@ def reset_monthly_balance(db: Session, certificate: Certificate, comment: str) -
             comment="Сгорание остатка перед автоначислением",
         )
     target = max(0, certificate.nominal)
+    credit_amount = 0
     if certificate.balance != target:
         delta = target - certificate.balance
         changed = _change_balance(
@@ -567,30 +544,58 @@ def reset_monthly_balance(db: Session, certificate: Certificate, comment: str) -
             db.rollback()
             raise BonusError("Не удалось выставить лимит автоначисления")
         db.refresh(certificate)
-    net_credit = max(0, certificate.balance - balance_before)
-    if net_credit > 0:
-        _add_transaction(
-            db,
-            certificate_id=certificate.id,
-            actor_id=None,
-            tx_type=TxType.credit,
-            amount=net_credit,
-            balance_after=certificate.balance,
-            comment=text,
-        )
-    else:
-        _add_transaction(
-            db,
-            certificate_id=certificate.id,
-            actor_id=None,
-            tx_type=TxType.credit,
-            amount=0,
-            balance_after=certificate.balance,
-            comment=text,
-        )
+        credit_amount = max(0, delta)
+    _add_accrual_ledger_credit(
+        db,
+        certificate=certificate,
+        part_id=None,
+        amount=credit_amount,
+        comment=text,
+    )
     db.commit()
     db.refresh(certificate)
     _sync_usage(db, certificate)
+
+
+def _top_up_part_to_nominal(
+    db: Session,
+    part: CertificatePart,
+    certificate: Certificate,
+    *,
+    target: int,
+) -> int:
+    """Доводит баланс части до номинала; возвращает сумму credit для журнала."""
+    if part.balance == target:
+        return 0
+    delta = target - part.balance
+    if not change_part_balance(db, part.id, delta):
+        db.rollback()
+        raise BonusError("Не удалось выставить лимит автоначисления")
+    sync_certificate_totals(db, certificate.id)
+    db.refresh(certificate)
+    db.refresh(part)
+    return max(0, delta)
+
+
+def _add_accrual_ledger_credit(
+    db: Session,
+    *,
+    certificate: Certificate,
+    part_id: int | None,
+    amount: int,
+    comment: str,
+) -> None:
+    """Пишет credit автоначисления: полная сумма или нулевой маркер периода."""
+    _add_transaction(
+        db,
+        certificate_id=certificate.id,
+        actor_id=None,
+        tx_type=TxType.credit,
+        amount=max(0, amount),
+        balance_after=certificate.balance,
+        comment=comment,
+        part_id=part_id,
+    )
 
 
 def burn_part_remainder(db: Session, part: CertificatePart, comment: str) -> None:

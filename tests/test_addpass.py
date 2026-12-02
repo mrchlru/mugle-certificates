@@ -45,6 +45,9 @@ def test_build_addpass_body_matches_walletwallet_face() -> None:
         "bonus.addpass_payload.public_media_url",
         side_effect=lambda path: f"https://cdn.example/{path}",
     ), patch(
+        "bonus.addpass_payload.publish_addpass_strip_png",
+        return_value="https://cdn.example/aabb_strip.png",
+    ), patch(
         "bonus.addpass_payload.wallet_date_layout",
         return_value="owner_label",
     ):
@@ -67,7 +70,8 @@ def test_build_addpass_body_matches_walletwallet_face() -> None:
             show_balance=True,
             base_url="https://bonus.example",
         )
-    assert body["primaryText"] == "Бонус"
+    assert "primaryText" not in body
+    assert body["passStyle"] == "storeCard"
     assert body["logoText"] == WALLET_API_LOGO_TEXT
     assert body["description"] == "Бонус"
     assert body["headerLabelRight"] == "Баланс"
@@ -78,12 +82,12 @@ def test_build_addpass_body_matches_walletwallet_face() -> None:
     assert body["secondaryTextRight"] == "30%"
     assert body["barcode"]["format"] == "code128"
     assert body["barcode"]["message"] == "3891-2271"
-    assert body["barcode"]["altText"] == "3891-2271"
+    assert body["barcode"]["label"] == "3891-2271"
     assert "qrCodeText" not in body
     assert body["customLogoURL"] == "https://cdn.example/templates/logo.webp"
-    assert body["stripURL"] == "https://cdn.example/templates/strip.webp"
-    assert body["thumbnailURL"] == "https://cdn.example/templates/strip.webp"
-    assert "MR-00011" not in body["primaryText"]
+    assert body["stripImageURL"] == "https://cdn.example/aabb_strip.png"
+    assert "stripURL" not in body
+    assert "thumbnailURL" not in body
     assert body.get("secondaryTextRight") != "Карта партнера"
 
 
