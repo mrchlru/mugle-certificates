@@ -69,8 +69,8 @@ def load_pkpass_media(source: str, *, base_url: str = "") -> bytes | None:
 
 def default_pkpass_logo(*, white: bool = True) -> bytes | None:
     """Дефолтный Mugle-логотип для цветного pass (белый на прозрачном)."""
-    # wallet-logo.png — плотный квадрат; wallet/logo.png — тот же знак в холсте 480×150.
-    raw = _read_file(_STATIC_ROOT / "wallet-logo.png") or _read_file(_DEFAULT_LOGO)
+    # logo.png — знак на прозрачном (после trim); wallet-logo.png — на чёрной плашке.
+    raw = _read_file(_DEFAULT_LOGO) or _read_file(_STATIC_ROOT / "wallet-logo.png")
     if raw is None:
         return None
     return _logo_white_on_transparent(raw) if white else raw
@@ -135,7 +135,7 @@ def png_icon_apple(raw: bytes, size: tuple[int, int]) -> bytes:
 
 
 def _logo_white_on_transparent(raw: bytes) -> bytes:
-    """Тёмный логотип → белый; светлый фон вырезаем; поля обрезаем."""
+    """Логотип → белый на прозрачном; чёрную/белую плашку вырезаем."""
     img = Image.open(BytesIO(raw)).convert("RGBA")
     try:
         transposed = ImageOps.exif_transpose(img)
@@ -143,17 +143,39 @@ def _logo_white_on_transparent(raw: bytes) -> bytes:
             img = transposed
     except OSError:
         pass
+    knockout_dark = _logo_has_dark_plate(img)
     pixels = img.load()
     for y in range(img.height):
         for x in range(img.width):
             red, green, blue, alpha = pixels[x, y]
             if alpha < 8:
                 continue
-            if red >= 230 and green >= 230 and blue >= 230:
+            brightness = red + green + blue
+            if knockout_dark and brightness < 80:
+                # Чёрная подложка (wallet-logo.png) → прозрачность, не белый квадрат.
                 pixels[x, y] = (0, 0, 0, 0)
+                continue
+            if red >= 230 and green >= 230 and blue >= 230:
+                if knockout_dark:
+                    pixels[x, y] = (255, 255, 255, alpha)
+                else:
+                    pixels[x, y] = (0, 0, 0, 0)
                 continue
             pixels[x, y] = (255, 255, 255, alpha)
     return _to_png(_trim_alpha(img))
+
+
+def _logo_has_dark_plate(img: Image.Image) -> bool:
+    """Большая доля почти чёрных пикселей = лого на тёмной плашке."""
+    opaque = 0
+    very_dark = 0
+    for red, green, blue, alpha in img.getdata():
+        if alpha < 8:
+            continue
+        opaque += 1
+        if red + green + blue < 80:
+            very_dark += 1
+    return opaque > 0 and (very_dark / opaque) > 0.35
 
 
 def logo_has_visible_ink(raw: bytes, *, min_ink: int = 80) -> bool:

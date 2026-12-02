@@ -62,3 +62,21 @@ def test_default_apple_logo_is_left_aligned_not_centered_blob() -> None:
     assert right - left >= 40
     # Не пустой белый прямоугольник на весь слот.
     assert right < 160
+
+
+def test_default_logo_has_no_solid_white_plate() -> None:
+    """После отбеливания нет сплошной белой подложки — только знак на прозрачном."""
+    from bonus.pkpass_images import default_pkpass_logo
+
+    raw = default_pkpass_logo(white=True)
+    assert raw is not None
+    img = Image.open(BytesIO(raw)).convert("RGBA")
+    opaque = 0
+    transparent = 0
+    for _r, _g, _b, alpha in img.getdata():
+        if alpha < 8:
+            transparent += 1
+        else:
+            opaque += 1
+    assert opaque > 100
+    assert transparent > opaque  # поля/фон вырезаны
