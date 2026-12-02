@@ -116,12 +116,9 @@ def _apply_secondary_fields(
             left_label = owner_field_label(certificate, date_layout=date_layout)[:_LABEL_MAX]
             left_value = owner[:_SECONDARY_MAX]
     if discount > 0:
-        if left_value:
-            right_label = "Скидка"[:_LABEL_MAX]
-            right_value = f"{discount}%"[:_SECONDARY_MAX]
-        else:
-            left_label = "Скидка"[:_LABEL_MAX]
-            left_value = f"{discount}%"[:_SECONDARY_MAX]
+        # Скидка всегда справа (и без владельца тоже).
+        right_label = "Скидка"[:_LABEL_MAX]
+        right_value = f"{discount}%"[:_SECONDARY_MAX]
     date_in_owner_label = bool(left_value) and date_layout == "owner_label"
     if certificate.expires_on is not None and not date_in_owner_label:
         until = certificate.expires_on.strftime("%d.%m.%Y")

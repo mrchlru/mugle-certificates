@@ -1,3 +1,3 @@
 """Teams Bonus — корпоративные сертификаты (замена Statix Bonus)."""
 
-__version__ = "1.2.102-strip-addpass"
+__version__ = "1.2.103-face-strip"

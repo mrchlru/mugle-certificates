@@ -82,19 +82,29 @@ def face_store_card_apple(
     *,
     discount_percent: int,
     date_layout: str,
-) -> dict[str, list[dict[str, str]]]:
+) -> dict[str, list[dict[str, Any]]]:
     """storeCard: secondary + auxiliary (срок под владельцем в PassKit)."""
-    secondary: list[dict[str, str]] = []
-    auxiliary: list[dict[str, str]] = []
+    secondary: list[dict[str, Any]] = []
+    auxiliary: list[dict[str, Any]] = []
+    has_holder = False
     if not template_hides_holder(certificate):
         owner = wallet_holder_display_name(holder)
         if owner:
+            has_holder = True
             label = owner_field_label(certificate, date_layout=date_layout)
             secondary.append({"key": "holder", "label": label.upper(), "value": owner})
     discount = int(discount_percent or certificate.discount_percent or 0)
     if discount:
+        # Один secondary уезжает влево — пустой слот слева держит скидку справа.
+        if not has_holder:
+            secondary.append({"key": "secondaryPad", "label": "", "value": "\u00a0"})
         secondary.append(
-            {"key": "discount", "label": "СКИДКА", "value": f"{discount}%"},
+            {
+                "key": "discount",
+                "label": "СКИДКА",
+                "value": f"{discount}%",
+                "textAlignment": "PKTextAlignmentRight",
+            },
         )
     if certificate.expires_on is not None and date_layout == "footer":
         auxiliary.append(

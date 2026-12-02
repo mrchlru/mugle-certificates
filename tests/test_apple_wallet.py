@@ -95,3 +95,38 @@ def test_build_pass_json_hides_holder_when_template_flag() -> None:
     back = {item["label"]: item["value"] for item in body["storeCard"]["backFields"]}
     assert back["Номер карты"] == "8765-4321"
     assert back["Карта онлайн"] == "https://bonus.example/c/tok2"
+
+
+def test_build_pass_json_discount_stays_right_when_holder_hidden() -> None:
+    settings = Settings(
+        apple_pass_type_id="pass.com.mugle.bonus",
+        apple_team_id="TEAM123",
+        apple_organization_name="Mugle Rest",
+    )
+    template = SimpleNamespace(
+        name="Сотрудник",
+        color="#00A8A8",
+        hide_holder=True,
+        discount_percent=30,
+    )
+    cert = SimpleNamespace(
+        id=6,
+        public_number="MR-00006",
+        short_code="11112222",
+        balance=1_000_000,
+        color="#00A8A8",
+        discount_percent=30,
+        token="tok3",
+        expires_on=None,
+        status=CertificateStatus.active,
+        template=template,
+        segment=SimpleNamespace(name="Сотрудник"),
+    )
+    body = _build_pass_json(
+        cert, SimpleNamespace(full_name="Секрет"), base_url="https://bonus.example", settings=settings
+    )
+    secondary = body["storeCard"]["secondaryFields"]
+    assert secondary[0]["key"] == "secondaryPad"
+    assert secondary[1]["key"] == "discount"
+    assert secondary[1]["value"] == "30%"
+    assert secondary[1]["textAlignment"] == "PKTextAlignmentRight"

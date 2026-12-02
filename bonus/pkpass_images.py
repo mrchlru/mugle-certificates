@@ -17,7 +17,7 @@ logger = logging.getLogger("bonus.pkpass_images")
 _STATIC_ROOT = Path(__file__).resolve().parent / "static"
 _DEFAULT_LOGO = _STATIC_ROOT / "wallet" / "logo.png"
 _DEFAULT_STRIP = _STATIC_ROOT / "wallet" / "strip.png"
-_LOGO_PAD_X = 12
+_LOGO_PAD_X = 4
 
 
 def load_pkpass_media(source: str, *, base_url: str = "") -> bytes | None:
@@ -115,10 +115,16 @@ def png_strip_apple(
     *,
     fill: str = "#000000",
 ) -> bytes:
-    """Как AddPass: cover 1125×432, затем в слот Apple без повторной обрезки."""
-    framed = Image.open(BytesIO(png_strip_walletwallet(raw, fill=fill))).convert("RGBA")
-    # Не cover ещё раз под 375×123 — иначе срежется торт/текст; лёгкий stretch в слот.
-    return _to_png(framed.resize(size, Image.Resampling.LANCZOS))
+    """Cover в точный размер слота Apple — без stretch (пропорции как на Статикс)."""
+    del fill
+    img = Image.open(BytesIO(raw)).convert("RGBA")
+    try:
+        transposed = ImageOps.exif_transpose(img)
+        if transposed is not None:
+            img = transposed
+    except OSError:
+        pass
+    return _to_png(_cover(img, size[0], size[1]))
 
 
 def png_icon_apple(raw: bytes, size: tuple[int, int]) -> bytes:
@@ -128,17 +134,45 @@ def png_icon_apple(raw: bytes, size: tuple[int, int]) -> bytes:
 
 
 def _logo_white_on_transparent(raw: bytes) -> bytes:
+    """Тёмный логотип → белый; светлый фон вырезаем в прозрачность."""
     img = Image.open(BytesIO(raw)).convert("RGBA")
+    try:
+        transposed = ImageOps.exif_transpose(img)
+        if transposed is not None:
+            img = transposed
+    except OSError:
+        pass
     pixels = img.load()
     for y in range(img.height):
         for x in range(img.width):
-            _r, _g, _b, alpha = pixels[x, y]
+            red, green, blue, alpha = pixels[x, y]
             if alpha < 8:
                 continue
+            if red >= 230 and green >= 230 and blue >= 230:
+                pixels[x, y] = (0, 0, 0, 0)
+                continue
             pixels[x, y] = (255, 255, 255, alpha)
-    buf = BytesIO()
-    img.save(buf, format="PNG", optimize=True)
-    return buf.getvalue()
+    return _to_png(img)
+
+
+def logo_has_visible_ink(raw: bytes, *, min_ink: int = 80) -> bool:
+    """Отсекает пустой/сплошной белый квадрат; нужен заметный не-белый рисунок."""
+    try:
+        img = Image.open(BytesIO(raw)).convert("RGBA")
+    except OSError:
+        return False
+    opaque = 0
+    ink = 0
+    for red, green, blue, alpha in img.getdata():
+        if alpha < 20:
+            continue
+        opaque += 1
+        if red >= 245 and green >= 245 and blue >= 245:
+            continue
+        ink += 1
+        if ink >= min_ink:
+            return True
+    return opaque >= min_ink and ink >= max(20, opaque // 40)
 
 
 def _png_logo_left(

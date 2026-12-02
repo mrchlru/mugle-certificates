@@ -21,6 +21,7 @@ from bonus.pkpass_images import (
     default_pkpass_logo,
     default_pkpass_strip,
     load_pkpass_media,
+    logo_has_visible_ink,
     pkpass_organization_name,
     png_icon_apple,
     png_logo_apple,
@@ -260,26 +261,48 @@ def _pass_images(certificate: Certificate, *, base_url: str) -> dict[str, bytes]
     logo_path = (getattr(template, "logo_path", None) or "") if custom_logo else ""
     strip_path = (getattr(template, "image_path", None) or "") if template else ""
     fill = _normalize_hex(certificate.color or getattr(template, "color", None) or "#00A8A8")
-    if custom_logo and logo_path:
-        logo_raw = load_pkpass_media(logo_path, base_url=base_url) or default_pkpass_logo(white=False)
-    else:
-        logo_raw = default_pkpass_logo(white=True)
+    logo_raw = _resolve_apple_logo_raw(
+        logo_path=logo_path,
+        custom_logo=custom_logo,
+        base_url=base_url,
+    )
     strip_raw = load_pkpass_media(strip_path, base_url=base_url) if strip_path else default_pkpass_strip()
-    logo_raw = logo_raw or default_pkpass_logo(white=not custom_logo)
     icon = png_icon_apple(logo_raw, (58, 58))
     icon2x = png_icon_apple(logo_raw, (87, 87))
+    icon3x = png_icon_apple(logo_raw, (174, 174))
     logo_img = png_logo_apple(logo_raw, (160, 50))
     logo2x = png_logo_apple(logo_raw, (320, 100))
+    logo3x = png_logo_apple(logo_raw, (480, 150))
     images: dict[str, bytes] = {
         "icon.png": icon,
         "icon@2x.png": icon2x,
+        "icon@3x.png": icon3x,
         "logo.png": logo_img,
         "logo@2x.png": logo2x,
+        "logo@3x.png": logo3x,
     }
     if strip_raw:
         images["strip.png"] = png_strip_apple(strip_raw, (375, 123), fill=fill)
         images["strip@2x.png"] = png_strip_apple(strip_raw, (750, 246), fill=fill)
+        images["strip@3x.png"] = png_strip_apple(strip_raw, (1125, 369), fill=fill)
     return images
+
+
+def _resolve_apple_logo_raw(
+    *,
+    logo_path: str,
+    custom_logo: bool,
+    base_url: str,
+) -> bytes:
+    """Кастомный логотип или белый Mugle; пустой/битый кастом → дефолт."""
+    if custom_logo and logo_path:
+        loaded = load_pkpass_media(logo_path, base_url=base_url)
+        if loaded and logo_has_visible_ink(loaded):
+            return loaded
+    default = default_pkpass_logo(white=True)
+    if default is None:
+        raise RuntimeError("default pkpass logo missing")
+    return default
 
 
 def _resize_png(
