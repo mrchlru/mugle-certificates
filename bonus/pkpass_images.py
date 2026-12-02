@@ -115,18 +115,10 @@ def png_strip_apple(
     *,
     fill: str = "#000000",
 ) -> bytes:
-    """Strip edge-to-edge: срезает поля исходника, затем cover на весь кадр."""
-    img = Image.open(BytesIO(raw)).convert("RGBA")
-    try:
-        transposed = ImageOps.exif_transpose(img)
-        if transposed is not None:
-            img = transposed
-    except OSError:
-        pass
-    img = _trim_strip_margins(img, fill)
-    flat = Image.new("RGB", img.size, _rgba_fill(fill)[:3])
-    flat.paste(img, mask=img.split()[3])
-    return _to_png(_cover(flat.convert("RGBA"), size[0], size[1]))
+    """Как AddPass: cover 1125×432, затем в слот Apple без повторной обрезки."""
+    framed = Image.open(BytesIO(png_strip_walletwallet(raw, fill=fill))).convert("RGBA")
+    # Не cover ещё раз под 375×123 — иначе срежется торт/текст; лёгкий stretch в слот.
+    return _to_png(framed.resize(size, Image.Resampling.LANCZOS))
 
 
 def png_icon_apple(raw: bytes, size: tuple[int, int]) -> bytes:
@@ -183,68 +175,6 @@ def _cover(image: Image.Image, width: int, height: int) -> Image.Image:
     return resized.crop((left, top, left + width, top + height))
 
 
-def _trim_strip_margins(img: Image.Image, fill: str) -> Image.Image:
-    """Убирает прозрачные и однотонные (цвет карты) поля вокруг баннера."""
-    rgba = img.convert("RGBA")
-    alpha_box = rgba.getbbox()
-    if alpha_box is not None:
-        rgba = rgba.crop(alpha_box)
-    content = _content_bbox_excluding_fill(rgba, _rgba_fill(fill))
-    if content is None:
-        return rgba
-    left, top, right, bottom = content
-    if right - left < 8 or bottom - top < 8:
-        return rgba
-    return rgba.crop(content)
-
-
-def _content_bbox_excluding_fill(
-    img: Image.Image,
-    fill: tuple[int, int, int, int],
-    *,
-    tol: int = 28,
-) -> tuple[int, int, int, int] | None:
-    """BBox пикселей, заметно отличающихся от заливки карты."""
-    fill_r, fill_g, fill_b, _fill_a = fill
-    width, height = img.size
-    pixels = img.load()
-    min_x, min_y = width, height
-    max_x, max_y = -1, -1
-    for y in range(height):
-        for x in range(width):
-            red, green, blue, alpha = pixels[x, y]
-            if alpha < 8:
-                continue
-            if (
-                abs(red - fill_r) <= tol
-                and abs(green - fill_g) <= tol
-                and abs(blue - fill_b) <= tol
-            ):
-                continue
-            if x < min_x:
-                min_x = x
-            if y < min_y:
-                min_y = y
-            if x > max_x:
-                max_x = x
-            if y > max_y:
-                max_y = y
-    if max_x < 0:
-        return None
-    return (min_x, min_y, max_x + 1, max_y + 1)
-
-
-def _rgba_fill(color: str) -> tuple[int, int, int, int]:
-    """HEX (#RGB / #RRGGBB) → RGBA для заливки полей strip."""
-    raw = (color or "").strip().lstrip("#")
-    if len(raw) == 3:
-        raw = "".join(ch * 2 for ch in raw)
-    if len(raw) != 6:
-        return (0, 0, 0, 255)
-    try:
-        return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16), 255)
-    except ValueError:
-        return (0, 0, 0, 255)
 
 
 def _fetch_http(url: str) -> bytes | None:
