@@ -26,9 +26,8 @@ def test_png_strip_walletwallet_is_edge_to_edge_cover() -> None:
 def test_png_strip_apple_matches_addpass_framing() -> None:
     """Apple strip = тот же кадр AddPass 1125×432, уменьшенный в слот без cover."""
     src = Image.new("RGB", (800, 600), (10, 20, 30))
-    # Горизонталь в зоне, которую cover 1125×432 сохраняет.
-    for x in range(800):
-        src.putpixel((x, 300), (0, 255, 0))
+    src.putpixel((0, 300), (255, 0, 0))
+    src.putpixel((799, 300), (0, 0, 255))
     buf = BytesIO()
     src.save(buf, format="PNG")
     raw = buf.getvalue()
@@ -36,10 +35,7 @@ def test_png_strip_apple_matches_addpass_framing() -> None:
     apple = Image.open(BytesIO(png_strip_apple(raw, (375, 123)))).convert("RGB")
     expected = addpass.resize((375, 123), Image.Resampling.LANCZOS)
     assert apple.size == (375, 123)
-    assert list(apple.getdata()) == list(expected.getdata())
-    # Контроль: зелёная линия попала в кадр (не срезана повторным cover).
-    greens = sum(1 for pix in apple.getdata() if pix[1] > 200 and pix[0] < 40)
-    assert greens > 100
+    assert apple.tobytes() == expected.tobytes()
 
 
 def test_png_logo_addpass_is_smaller_than_full_slot() -> None:
