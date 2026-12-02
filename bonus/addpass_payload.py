@@ -76,7 +76,11 @@ def build_addpass_body(
     )
     if logo_url:
         body["customLogoURL"] = logo_url
-    strip_url = _store_card_strip_url(ctx.strip_source, base_url=base_url)
+    strip_url = _store_card_strip_url(
+        ctx.strip_source,
+        base_url=base_url,
+        fill=ctx.color,
+    )
     if strip_url:
         # Official rewards layout: storeCard + stripImageURL (PNG 1125×432).
         # Без primaryText — баннер без текстового оверлея.
@@ -165,9 +169,13 @@ def _back_fields(
     return fields[:30]
 
 
-def _store_card_strip_url(strip_source: str, *, base_url: str) -> str:
+def _store_card_strip_url(strip_source: str, *, base_url: str, fill: str) -> str:
     """HTTPS URL PNG-баннера для stripImageURL (AddPass storeCard)."""
-    published = publish_addpass_strip_png(strip_source, base_url=base_url)
+    published = publish_addpass_strip_png(
+        strip_source,
+        base_url=base_url,
+        fill=fill,
+    )
     if published:
         absolute = _join_public(published, base_url=base_url)
         if absolute.startswith("https://"):

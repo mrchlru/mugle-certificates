@@ -85,10 +85,20 @@ def png_logo_walletwallet(raw: bytes) -> bytes:
     return _png_logo_left(raw, box)
 
 
-def png_strip_walletwallet(raw: bytes) -> bytes:
-    img = Image.open(BytesIO(raw)).convert("RGB")
-    fitted = ImageOps.fit(img, (1125, 432), Image.Resampling.LANCZOS)
-    return _to_png(fitted)
+def png_strip_walletwallet(raw: bytes, *, fill: str = "#000000") -> bytes:
+    """Strip 1125×432: весь оригинал шаблона (contain), без center-crop.
+
+    AddPass/Apple при другом соотношении сами режут края — поэтому вписываем
+    картинку целиком и добиваем полями цветом карты.
+    """
+    target = (1125, 432)
+    img = Image.open(BytesIO(raw)).convert("RGBA")
+    fitted = ImageOps.contain(img, target, Image.Resampling.LANCZOS)
+    canvas = Image.new("RGB", target, _rgb_fill(fill))
+    ox = (target[0] - fitted.width) // 2
+    oy = (target[1] - fitted.height) // 2
+    canvas.paste(fitted, (ox, oy), fitted)
+    return _to_png(canvas)
 
 
 def png_icon_walletwallet(raw: bytes) -> bytes:
@@ -148,6 +158,16 @@ def _cover(image: Image.Image, width: int, height: int) -> Image.Image:
     left = (resized.width - width) // 2
     top = (resized.height - height) // 2
     return resized.crop((left, top, left + width, top + height))
+
+
+def _rgb_fill(raw: str) -> tuple[int, int, int]:
+    """Hex цвета карты → RGB для полей вокруг strip."""
+    text = (raw or "").strip().lstrip("#")
+    if len(text) == 3 and all(ch in "0123456789abcdefABCDEF" for ch in text):
+        text = "".join(ch * 2 for ch in text)
+    if len(text) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in text):
+        return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+    return (0, 0, 0)
 
 
 def _fetch_http(url: str) -> bytes | None:

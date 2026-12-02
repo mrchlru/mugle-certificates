@@ -48,7 +48,7 @@ def prepare_wallet_branding(
     ctx = resolve_wallet_card_context(db, certificate)
     try:
         logo = _prepare_logo(ctx, base_url=base_url)
-        strip = _prepare_strip(ctx.strip_source, base_url=base_url)
+        strip = _prepare_strip(ctx.strip_source, base_url=base_url, fill=ctx.color)
         icon = _prepare_icon(ctx, base_url=base_url)
         if not logo or not strip or not icon:
             return None
@@ -80,12 +80,17 @@ def branding_source_digest(ctx: WalletCardContext) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
-def publish_addpass_strip_png(strip_source: str, *, base_url: str = "") -> str:
-    """Готовит strip PNG 1125×432 и публикует; возвращает ключ media/S3."""
+def publish_addpass_strip_png(
+    strip_source: str,
+    *,
+    base_url: str = "",
+    fill: str = "#000000",
+) -> str:
+    """Готовит strip PNG 1125×432 (оригинал целиком) и публикует; ключ media/S3."""
     from bonus.storage import public_media_url, store_public_png
 
     try:
-        png = _prepare_strip(strip_source, base_url=base_url)
+        png = _prepare_strip(strip_source, base_url=base_url, fill=fill)
     except Exception as exc:
         logger.warning("AddPass strip prepare failed: %s", type(exc).__name__)
         return ""
@@ -110,7 +115,7 @@ def _prepare_logo(ctx: WalletCardContext, *, base_url: str) -> bytes:
     return _cached_process(raw, kind, png_logo_walletwallet)
 
 
-def _prepare_strip(source: str, *, base_url: str) -> bytes:
+def _prepare_strip(source: str, *, base_url: str, fill: str = "#000000") -> bytes:
     raw = load_pkpass_media(source, base_url=base_url) if source else None
     if raw is None and source:
         logger.warning("Wallet strip missing for source=%s", source[:120])
@@ -118,7 +123,13 @@ def _prepare_strip(source: str, *, base_url: str) -> bytes:
         raw = default_pkpass_strip()
     if raw is None:
         raise ValueError("default strip missing")
-    return _cached_process(raw, "strip", png_strip_walletwallet)
+    # Новый kind — сброс кеша старого center-crop strip.
+    fill_key = (fill or "#000000").strip().lstrip("#").casefold() or "000000"
+    return _cached_process(
+        raw,
+        f"strip_contain_{fill_key}",
+        lambda payload: png_strip_walletwallet(payload, fill=fill),
+    )
 
 
 def _prepare_icon(ctx: WalletCardContext, *, base_url: str) -> bytes:
