@@ -23,18 +23,22 @@ def test_png_strip_walletwallet_is_edge_to_edge_cover() -> None:
     assert out.getpixel((1124, 216)) != (0x11, 0x22, 0x33)
 
 
-def test_png_strip_apple_is_cover_without_stretch() -> None:
-    """Apple strip — cover в слот, пропорции без squash 1125×432→375×123."""
-    src = Image.new("RGB", (900, 300), (10, 20, 30))
-    src.putpixel((0, 150), (255, 0, 0))
-    src.putpixel((899, 150), (0, 255, 0))
+def test_png_strip_apple_contains_full_image_like_web() -> None:
+    """Apple strip — contain как .wallet-banner: весь кадр, поля цветом краёв."""
+    # Широкий баннер с чёрными краями (как Mugle David).
+    src = Image.new("RGB", (1024, 467), (0, 0, 0))
+    for x in range(200, 800):
+        for y in range(50, 400):
+            src.putpixel((x, y), (20, 180, 40))
     buf = BytesIO()
     src.save(buf, format="PNG")
-    out = Image.open(BytesIO(png_strip_apple(buf.getvalue(), (375, 123), fill="#112233")))
+    out = Image.open(BytesIO(png_strip_apple(buf.getvalue(), (375, 123), fill="#00A8A8")))
     assert out.size == (375, 123)
-    mid_y = 123 // 2
-    assert out.getpixel((0, mid_y))[:3] != (0x11, 0x22, 0x33)
-    assert out.getpixel((374, mid_y))[:3] != (0x11, 0x22, 0x33)
+    # Углы — чёрные поля с краёв арта, не обрезка cover и не цвет карты.
+    assert out.getpixel((0, 0))[:3] == (0, 0, 0)
+    assert out.getpixel((374, 122))[:3] == (0, 0, 0)
+    # Центр — контент целиком попал в кадр.
+    assert out.getpixel((187, 61))[:3] == (20, 180, 40)
 
 
 def test_png_logo_addpass_is_smaller_than_full_slot() -> None:

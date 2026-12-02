@@ -116,8 +116,7 @@ def png_strip_apple(
     *,
     fill: str = "#000000",
 ) -> bytes:
-    """Cover в точный размер слота Apple — без stretch (пропорции как на Статикс)."""
-    del fill
+    """Как на сайте (.wallet-banner contain): вся картинка, без cover-обрезки."""
     img = Image.open(BytesIO(raw)).convert("RGBA")
     try:
         transposed = ImageOps.exif_transpose(img)
@@ -125,7 +124,13 @@ def png_strip_apple(
             img = transposed
     except OSError:
         pass
-    return _to_png(_cover(img, size[0], size[1]))
+    pad = _strip_pad_rgba(img, fill)
+    fitted = ImageOps.contain(img, size, Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", size, pad)
+    ox = (size[0] - fitted.width) // 2
+    oy = (size[1] - fitted.height) // 2
+    canvas.paste(fitted, (ox, oy), fitted)
+    return _to_png(canvas)
 
 
 def png_icon_apple(raw: bytes, size: tuple[int, int]) -> bytes:
@@ -238,6 +243,51 @@ def _cover(image: Image.Image, width: int, height: int) -> Image.Image:
     left = (resized.width - width) // 2
     top = (resized.height - height) // 2
     return resized.crop((left, top, left + width, top + height))
+
+
+def _strip_pad_rgba(img: Image.Image, fill: str) -> tuple[int, int, int, int]:
+    """Поля contain: цвет краёв баннера (у Mugle — чёрный), иначе цвет карты."""
+    border = _sample_edge_color(img)
+    if border is not None:
+        return (*border, 255)
+    return _rgba_fill(fill)
+
+
+def _sample_edge_color(img: Image.Image) -> tuple[int, int, int] | None:
+    """Медиана RGB по рамке 2px — чтобы поля сливались с фоном арта."""
+    rgba = img.convert("RGBA")
+    width, height = rgba.size
+    if width < 4 or height < 4:
+        return None
+    samples: list[tuple[int, int, int]] = []
+    pixels = rgba.load()
+    for x in range(width):
+        for y in (0, 1, height - 2, height - 1):
+            red, green, blue, alpha = pixels[x, y]
+            if alpha >= 200:
+                samples.append((red, green, blue))
+    for y in range(height):
+        for x in (0, 1, width - 2, width - 1):
+            red, green, blue, alpha = pixels[x, y]
+            if alpha >= 200:
+                samples.append((red, green, blue))
+    if len(samples) < 16:
+        return None
+    samples.sort()
+    return samples[len(samples) // 2]
+
+
+def _rgba_fill(color: str) -> tuple[int, int, int, int]:
+    """HEX (#RGB / #RRGGBB) → RGBA."""
+    raw = (color or "").strip().lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    if len(raw) != 6:
+        return (0, 0, 0, 255)
+    try:
+        return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16), 255)
+    except ValueError:
+        return (0, 0, 0, 255)
 
 
 
