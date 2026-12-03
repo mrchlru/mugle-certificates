@@ -105,17 +105,15 @@ def create_parts_for_certificate(
     certificate: Certificate,
     drafts: list[PartDraft],
 ) -> list[CertificatePart]:
-    """Создаёт части при выпуске; нулевой номинал пропускает."""
+    """Создаёт части при выпуске; нулевой номинал допустим (скидка без баланса)."""
     created: list[CertificatePart] = []
     for index, draft in enumerate(drafts, start=1):
-        if draft.nominal <= 0 and (draft.balance is None or draft.balance <= 0):
-            continue
         segment = db.get(Segment, draft.segment_id)
         if segment is None:
             raise ValueError(f"Сегмент {draft.segment_id} не найден")
         opening = draft.balance if draft.balance is not None else draft.nominal
         opening = max(0, opening)
-        nominal = max(draft.nominal, opening)
+        nominal = max(0, max(draft.nominal, opening))
         part = CertificatePart(
             certificate_id=certificate.id,
             segment_id=segment.id,

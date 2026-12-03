@@ -261,8 +261,10 @@ def _draft_from_cells(cells: tuple[object, ...], header: dict[str, int]) -> Issu
     full_name = str(_cell(cells, header, "full_name") or "").strip()
     if len(" ".join(full_name.split())) < 2:
         raise BonusError("Укажите ФИО")
-    if nominal is None or nominal <= 0:
+    if nominal is None:
         raise BonusError("Укажите номинал")
+    if nominal < 0:
+        raise BonusError("Номинал не может быть отрицательным")
     ledger_raw = str(_cell(cells, header, "ledger") or "").strip()
     ledger_sheet = _parse_ledger_label(ledger_raw) if ledger_raw else LedgerSheet.employee.value
     return IssueDraft(

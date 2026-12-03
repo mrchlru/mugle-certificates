@@ -106,6 +106,59 @@ def test_barter_preview_and_commit() -> None:
     assert len(report) > 1000
 
 
+def test_barter_allows_zero_nominal() -> None:
+    db = _db()
+    admin = User(login="a", password_hash=hash_password("x"), full_name="Admin", role=Role.admin)
+    db.add(admin)
+    db.commit()
+    segment = create_segment(db, "Бартер внутренний", AccrualPeriod.yearly)
+    save_template(
+        db,
+        name="Бартер скидка",
+        filename="barter.png",
+        payload=_tiny_png(),
+        content_type="image/png",
+        segment_id=segment.id,
+        discount_percent=30,
+    )
+    payload = _workbook_bytes(
+        [
+            (
+                "ФИО",
+                "ООО",
+                "Ресторан / офис",
+                "Должность",
+                "Шаблон",
+                "Срок действия",
+                "Номинал",
+            ),
+            (
+                "Петров Пётр",
+                "МУГЛЕ",
+                "ХВВ",
+                "Менеджер",
+                "Бартер скидка",
+                date(2028, 10, 31),
+                0,
+            ),
+        ]
+    )
+    preview = preview_barter_workbook(db, filename="zero.xlsx", payload=payload)
+    assert preview.ok_rows == 1
+    assert preview.error_rows == 0
+    results, ids = commit_barter_import(
+        db,
+        batch_id=preview.batch_id,
+        actor=admin,
+        base_url="https://example.test",
+    )
+    assert len(ids) == 1
+    cert = db.get(Certificate, ids[0])
+    assert cert is not None
+    assert cert.balance == 0
+    assert cert.nominal == 0
+
+
 def test_barter_unknown_template() -> None:
     db = _db()
     payload = _workbook_bytes(

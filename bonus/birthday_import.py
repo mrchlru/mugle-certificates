@@ -554,12 +554,15 @@ def _header_key(cell: object) -> str | None:
 
 
 def _parse_nominal(raw: object) -> int:
+    """Номинал в копейках; 0 допустим для скидочных карт без баланса."""
     try:
         value = parse_money(raw, blank_as_none=True)
     except MoneyError as exc:
         raise BonusError(f"Номинал: {exc.message}") from exc
-    if value is None or value <= 0:
-        raise BonusError("Номинал: укажите число больше нуля")
+    if value is None:
+        raise BonusError("Номинал: укажите число")
+    if value < 0:
+        raise BonusError("Номинал: сумма не может быть отрицательной")
     return value
 
 

@@ -65,6 +65,31 @@ def test_parse_money_reads_restaurant_amounts() -> None:
     assert parse_money("", blank_as_none=True) is None
 
 
+def test_issue_allows_zero_balance_discount_card() -> None:
+    """Скидочная карта без начисления: номинал и баланс 0."""
+    db = _db()
+    hr = _person(db, "hr", Role.hr)
+    ensure_default_segments(db)
+    issued = issue_certificate(
+        db,
+        IssueDraft(
+            full_name="Скидка Без Баланса",
+            login="",
+            password="",
+            nominal=0,
+            balance=0,
+            note="только скидка",
+            expires_on=None,
+            discount_percent=30,
+        ),
+        hr,
+        sync_external=False,
+    )
+    assert issued.certificate.balance == 0
+    assert issued.certificate.nominal == 0
+    assert issued.certificate.discount_percent == 30
+
+
 def test_debit_stops_at_zero() -> None:
     db = _db()
     hr = _person(db, "hr", Role.hr)

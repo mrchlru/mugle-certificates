@@ -3057,7 +3057,7 @@ def _issue_part_drafts(
         for index, segment in enumerate(segments, start=1):
             raw = form.get(f"nominal_{segment.id}") or form.get(f"nominal_part_{index}")
             value = optional_money(str(raw or ""))
-            if value is None or value <= 0:
+            if value is None or value < 0:
                 continue
             accrual_days = _issue_accrual_days(
                 segment, form.getlist(f"accrual_days_{segment.id}")

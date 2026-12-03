@@ -216,14 +216,13 @@ def _part_drafts_from_issue(draft: IssueDraft) -> list[PartDraft]:
         return [
             PartDraft(
                 segment_id=item.segment_id,
-                nominal=item.nominal,
+                nominal=max(0, item.nominal),
                 use_days=item.use_days,
                 accrual_days=item.accrual_days,
-                balance=item.balance,
+                balance=None if item.balance is None else max(0, item.balance),
                 sort_order=item.sort_order or index,
             )
             for index, item in enumerate(draft.parts, start=1)
-            if item.nominal > 0 or (item.balance is not None and item.balance > 0)
         ]
     if draft.segment_id is None:
         return []
@@ -1689,6 +1688,7 @@ def _clean_optional(value: str, limit: int) -> str:
 
 
 def _opening_amounts(nominal: int | None, balance: int | None) -> tuple[int, int]:
+    """Номинал и остаток в копейках; ноль допустим (скидочные карты без баланса)."""
     if nominal is None and balance is None:
         raise BonusError("Укажите номинал или остаток")
     if nominal is None:
@@ -1696,11 +1696,9 @@ def _opening_amounts(nominal: int | None, balance: int | None) -> tuple[int, int
     if balance is None:
         balance = nominal
     assert nominal is not None and balance is not None
-    if nominal <= 0 and balance <= 0:
-        raise BonusError("Сумма сертификата должна быть больше нуля")
+    if nominal < 0 or balance < 0:
+        raise BonusError("Сумма сертификата не может быть отрицательной")
     if nominal < balance:
-        nominal = balance
-    if nominal <= 0:
         nominal = balance
     return nominal, balance
 

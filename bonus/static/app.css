@@ -2510,6 +2510,14 @@ body.partners-dialog-open {
   margin-top: 12px;
 }
 
+/* .btn / .design-create задают display и перебивают атрибут hidden */
+.mass-import-actions[hidden],
+.mass-import-actions .mass-import-form[hidden],
+#mass-import-sample[hidden],
+#mass-import-hint[hidden] {
+  display: none !important;
+}
+
 .mass-import-actions .mass-import-form {
   margin: 0;
 }
