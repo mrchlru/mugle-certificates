@@ -41,6 +41,20 @@ def test_png_strip_apple_contains_full_image_like_web() -> None:
     assert out.getpixel((187, 61))[:3] == (20, 180, 40)
 
 
+def test_png_strip_apple_photo_pads_with_card_color_not_edge_red() -> None:
+    """Пёстрое фото: поля contain = цвет карты, не медиана красных краёв."""
+    src = Image.new("RGB", (900, 400), (180, 40, 40))
+    for x in range(100, 800):
+        for y in range(40, 360):
+            src.putpixel((x, y), (40, 120, 200))
+    buf = BytesIO()
+    src.save(buf, format="PNG")
+    out = Image.open(BytesIO(png_strip_apple(buf.getvalue(), (375, 123), fill="#1A2A6B")))
+    assert out.size == (375, 123)
+    assert out.getpixel((0, 0))[:3] == (0x1A, 0x2A, 0x6B)
+    assert out.getpixel((374, 122))[:3] == (0x1A, 0x2A, 0x6B)
+
+
 def test_png_logo_addpass_is_smaller_than_full_slot() -> None:
     """AddPass-лого занимает меньше высоты слота 150px."""
     src = Image.new("RGBA", (200, 80), (255, 255, 255, 255))

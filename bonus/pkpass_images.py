@@ -247,15 +247,18 @@ def _cover(image: Image.Image, width: int, height: int) -> Image.Image:
 
 
 def _strip_pad_rgba(img: Image.Image, fill: str) -> tuple[int, int, int, int]:
-    """Поля contain: цвет краёв баннера (у Mugle — чёрный), иначе цвет карты."""
-    border = _sample_edge_color(img)
+    """Поля contain: однотонные края арта (чёрный Mugle), иначе цвет карты.
+
+    У фото (хумус и т.п.) края пёстрые — медиана давала красные поля.
+    """
+    border = _uniform_edge_color(img)
     if border is not None:
         return (*border, 255)
     return _rgba_fill(fill)
 
 
-def _sample_edge_color(img: Image.Image) -> tuple[int, int, int] | None:
-    """Медиана RGB по рамке 2px — чтобы поля сливались с фоном арта."""
+def _uniform_edge_color(img: Image.Image) -> tuple[int, int, int] | None:
+    """Медиана рамки 2px, только если края почти одного цвета."""
     rgba = img.convert("RGBA")
     width, height = rgba.size
     if width < 4 or height < 4:
@@ -275,7 +278,18 @@ def _sample_edge_color(img: Image.Image) -> tuple[int, int, int] | None:
     if len(samples) < 16:
         return None
     samples.sort()
-    return samples[len(samples) // 2]
+    median = samples[len(samples) // 2]
+    spread = 0
+    for red, green, blue in samples[:: max(1, len(samples) // 40)]:
+        spread = max(
+            spread,
+            abs(red - median[0]),
+            abs(green - median[1]),
+            abs(blue - median[2]),
+        )
+        if spread > 28:
+            return None
+    return median
 
 
 def _rgba_fill(color: str) -> tuple[int, int, int, int]:

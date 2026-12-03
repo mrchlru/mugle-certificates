@@ -93,10 +93,26 @@ def face_store_card_apple(
             has_holder = True
             label = owner_field_label(certificate, date_layout=date_layout)
             secondary.append({"key": "holder", "label": label.upper(), "value": owner})
+    expires_value = (
+        certificate.expires_on.strftime("%d.%m.%Y")
+        if certificate.expires_on is not None
+        else ""
+    )
+    # Срок в подписи владельца — только если владелец на лице.
+    date_in_holder = has_holder and date_layout == "owner_label" and bool(expires_value)
+    # Скрытое ФИО: срок слева, чтобы не пропадал вместе с владельцем.
+    if expires_value and not date_in_holder and not has_holder:
+        secondary.append(
+            {
+                "key": "expires",
+                "label": "ДЕЙСТВУЕТ ДО",
+                "value": expires_value,
+            }
+        )
     discount = int(discount_percent or certificate.discount_percent or 0)
     if discount:
-        # Один secondary уезжает влево — пустой слот слева держит скидку справа.
-        if not has_holder:
+        left_taken = bool(secondary)
+        if not left_taken:
             secondary.append({"key": "secondaryPad", "label": "", "value": "\u00a0"})
         secondary.append(
             {
@@ -106,16 +122,14 @@ def face_store_card_apple(
                 "textAlignment": "PKTextAlignmentRight",
             },
         )
-    if certificate.expires_on is not None and date_layout == "footer":
+    if expires_value and date_layout == "footer" and has_holder:
         auxiliary.append(
             {
                 "key": "expires",
                 "label": "ДЕЙСТВУЕТ ДО",
-                "value": certificate.expires_on.strftime("%d.%m.%Y"),
+                "value": expires_value,
             }
         )
-    if certificate.expires_on is not None and date_layout == "owner_label":
-        auxiliary.clear()
     return {"secondaryFields": secondary, "auxiliaryFields": auxiliary}
 
 

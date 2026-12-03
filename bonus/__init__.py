@@ -1,3 +1,3 @@
 """Teams Bonus — корпоративные сертификаты (замена Statix Bonus)."""
 
-__version__ = "1.2.107-logo-scale"
+__version__ = "1.2.108-barter-face"
