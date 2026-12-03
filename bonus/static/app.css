@@ -1079,6 +1079,13 @@ body.partners-dialog-open {
   margin: 16px 0 0;
 }
 
+.wallet-actions[hidden],
+.wallet-actions .apple-wallet-btn[hidden],
+.wallet-actions .walletpasses-btn[hidden],
+.wallet-actions .google-wallet-btn[hidden] {
+  display: none !important;
+}
+
 .wallet-actions-row {
   display: flex;
   flex-wrap: nowrap;

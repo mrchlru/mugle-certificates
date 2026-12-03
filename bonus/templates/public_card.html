@@ -73,6 +73,7 @@
   var android = /Android/i.test(ua);
   var apple = box.querySelector(".apple-wallet-btn");
   var passes = box.querySelector(".walletpasses-btn");
+  // Windows / desktop / прочее — кнопок кошелька нет.
   if (ios) {
     box.hidden = false;
     if (passes) passes.hidden = true;
@@ -80,11 +81,12 @@
     box.hidden = false;
     if (apple) apple.hidden = true;
   } else {
-    box.hidden = false;
+    box.hidden = true;
+    return;
   }
   // Пока пользователь смотрит карту — заранее готовим .pkpass (точечно).
   var token = {{ card.token|tojson }};
-  if (token && (apple || passes)) {
+  if (token && ((ios && apple) || (android && passes))) {
     fetch("/c/" + encodeURIComponent(token) + "/wallet.pkpass", {
       credentials: "same-origin",
       cache: "no-store"
