@@ -107,7 +107,8 @@ def png_icon_walletwallet(raw: bytes) -> bytes:
 
 
 def png_logo_apple(raw: bytes, size: tuple[int, int]) -> bytes:
-    return _png_logo_left(raw, size, contain=True)
+    """Чуть меньше полного слота — как компактный лого на Статикс / AddPass."""
+    return _png_logo_left(raw, size, contain=True, scale=0.68)
 
 
 def png_strip_apple(

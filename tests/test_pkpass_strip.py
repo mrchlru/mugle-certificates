@@ -61,11 +61,14 @@ def test_default_apple_logo_is_left_aligned_not_centered_blob() -> None:
     out = Image.open(BytesIO(png_logo_apple(raw, (160, 50)))).convert("RGBA")
     bbox = out.getbbox()
     assert bbox is not None
-    left, _top, right, _bottom = bbox
+    left, top, right, bottom = bbox
     assert left <= 8
-    assert right - left >= 40
+    assert right - left >= 30
     # Не пустой белый прямоугольник на весь слот.
     assert right < 160
+    # Компактнее полного слота 50px (как на Статикс).
+    assert bottom - top <= 40
+    assert top >= 4
 
 
 def test_default_logo_has_no_solid_white_plate() -> None:
