@@ -111,13 +111,17 @@ def png_logo_apple(raw: bytes, size: tuple[int, int]) -> bytes:
     return _png_logo_left(raw, size, contain=True, scale=0.68)
 
 
+# AddPass / дизайн-strip 1125×432; Apple storeCard-слот 375×123 чуть шире.
+_STRIP_DESIGN_ASPECT = 1125 / 432
+
+
 def png_strip_apple(
     raw: bytes,
     size: tuple[int, int],
     *,
     fill: str = "#000000",
 ) -> bytes:
-    """Как на сайте (.wallet-banner contain): вся картинка, без cover-обрезки."""
+    """Strip в слот Apple: дизайн-баннер без обрезки, остальное — contain как на сайте."""
     img = Image.open(BytesIO(raw)).convert("RGBA")
     try:
         transposed = ImageOps.exif_transpose(img)
@@ -125,6 +129,10 @@ def png_strip_apple(
             img = transposed
     except OSError:
         pass
+    aspect = img.width / max(1, img.height)
+    # Уже сделано под карточку (~1125×432) — в слот целиком, без crop слева/справа.
+    if abs(aspect - _STRIP_DESIGN_ASPECT) <= 0.08:
+        return _to_png(img.resize(size, Image.Resampling.LANCZOS))
     pad = _strip_pad_rgba(img, fill)
     fitted = ImageOps.contain(img, size, Image.Resampling.LANCZOS)
     canvas = Image.new("RGBA", size, pad)
