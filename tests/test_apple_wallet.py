@@ -163,9 +163,48 @@ def test_build_pass_json_shows_expiry_when_holder_hidden() -> None:
     body = _build_pass_json(
         cert, SimpleNamespace(full_name="Секрет"), base_url="https://bonus.example", settings=settings
     )
-    # Дата в auxiliary — иначе secondary раздувает шрифт на весь ряд.
-    assert body["storeCard"]["secondaryFields"] == []
-    auxiliary = body["storeCard"]["auxiliaryFields"]
-    assert auxiliary[0]["key"] == "expires"
-    assert auxiliary[0]["label"] == "ДЕЙСТВУЕТ ДО"
-    assert auxiliary[0]["value"] == "11.11.2028"
+    secondary = body["storeCard"]["secondaryFields"]
+    assert secondary[0]["key"] == "secondaryPad"
+    assert secondary[1]["key"] == "expires"
+    assert secondary[1]["label"] == "ДЕЙСТВУЕТ ДО"
+    assert secondary[1]["value"] == "11.11.2028"
+    assert secondary[1]["textAlignment"] == "PKTextAlignmentRight"
+
+
+def test_build_pass_json_expiry_left_discount_right_when_holder_hidden() -> None:
+    from datetime import date
+
+    settings = Settings(
+        apple_pass_type_id="pass.com.mugle.bonus",
+        apple_team_id="TEAM123",
+        apple_organization_name="Mugle Rest",
+        wallet_date_layout="owner_label",
+    )
+    template = SimpleNamespace(
+        name="Бартер",
+        color="#1A2A6B",
+        hide_holder=True,
+        discount_percent=30,
+    )
+    cert = SimpleNamespace(
+        id=8,
+        public_number="MR-00008",
+        short_code="85368121",
+        balance=1_000_000,
+        color="#1A2A6B",
+        discount_percent=30,
+        token="tok5",
+        expires_on=date(2028, 10, 31),
+        status=CertificateStatus.active,
+        template=template,
+        segment=SimpleNamespace(name="Бартер"),
+    )
+    body = _build_pass_json(
+        cert, SimpleNamespace(full_name="Секрет"), base_url="https://bonus.example", settings=settings
+    )
+    secondary = body["storeCard"]["secondaryFields"]
+    assert secondary[0]["key"] == "expires"
+    assert secondary[0]["value"] == "31.10.2028"
+    assert secondary[1]["key"] == "discount"
+    assert secondary[1]["value"] == "30%"
+    assert secondary[1]["textAlignment"] == "PKTextAlignmentRight"

@@ -83,7 +83,7 @@ def face_store_card_apple(
     discount_percent: int,
     date_layout: str,
 ) -> dict[str, list[dict[str, Any]]]:
-    """storeCard: secondary + auxiliary (срок под владельцем в PassKit)."""
+    """storeCard: слева владелец/срок, справа всегда скидка."""
     secondary: list[dict[str, Any]] = []
     auxiliary: list[dict[str, Any]] = []
     has_holder = False
@@ -98,24 +98,40 @@ def face_store_card_apple(
         if certificate.expires_on is not None
         else ""
     )
-    # Срок в подписи владельца — только если владелец на лице.
     date_in_holder = has_holder and date_layout == "owner_label" and bool(expires_value)
+    show_expires = bool(expires_value) and not date_in_holder
     discount = int(discount_percent or certificate.discount_percent or 0)
-    if discount:
-        left_taken = has_holder
-        if not left_taken:
-            secondary.append({"key": "secondaryPad", "label": "", "value": "\u00a0"})
-        secondary.append(
-            {
-                "key": "discount",
-                "label": "СКИДКА",
-                "value": f"{discount}%",
-                "textAlignment": "PKTextAlignmentRight",
-            },
-        )
-    # Срок не в secondary: один короткий value раздувается на весь ряд.
-    # Statix кладёт лицо без даты; нам нужна дата → auxiliary (мельче).
-    if expires_value and not date_in_holder:
+    expires_field: dict[str, Any] = {
+        "key": "expires",
+        "label": "ДЕЙСТВУЕТ ДО",
+        "value": expires_value,
+        "textAlignment": "PKTextAlignmentLeft",
+    }
+    discount_field: dict[str, Any] = {
+        "key": "discount",
+        "label": "СКИДКА",
+        "value": f"{discount}%",
+        "textAlignment": "PKTextAlignmentRight",
+    }
+    # Ряд secondary: [лево][право]. Пустой nbsp Wallet часто игнорит — слева реальное поле.
+    if has_holder:
+        if discount:
+            secondary.append(discount_field)
+        elif show_expires:
+            # Срок уже в подписи владельца при owner_label; иначе — справа не дублируем.
+            pass
+    elif show_expires and discount:
+        secondary.append(expires_field)
+        secondary.append(discount_field)
+    elif discount:
+        secondary.append({"key": "secondaryPad", "label": " ", "value": " "})
+        secondary.append(discount_field)
+    elif show_expires:
+        # Одна дата без скидки — справа (не раздувать на весь ряд).
+        secondary.append({"key": "secondaryPad", "label": " ", "value": " "})
+        expires_field["textAlignment"] = "PKTextAlignmentRight"
+        secondary.append(expires_field)
+    if show_expires and date_layout == "footer" and has_holder:
         auxiliary.append(
             {
                 "key": "expires",

@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     wallet_fetch_per_card_per_day: int = 10
     wallet_fetch_per_ip_per_day: int = 40
     wallet_pass_color: str = "#00A8A8"
-    wallet_asset_version: str = "13"
+    wallet_asset_version: str = "14"
     wallet_date_layout: str = "owner_label"
     wallet_team_url: str = ""
     wallet_team_name: str = "Когниум — Бюро Технологических Решений"
