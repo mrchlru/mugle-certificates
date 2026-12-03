@@ -111,8 +111,14 @@ def png_logo_apple(raw: bytes, size: tuple[int, int]) -> bytes:
     return _png_logo_left(raw, size, contain=True, scale=0.68)
 
 
-# AddPass / дизайн-strip 1125×432; Apple storeCard-слот 375×123 чуть шире.
+# Как в эталоне Statix pkpass: strip 624×246 (~2.54:1), не docs 375×123.
+_STRIP_STATIX_ASPECT = 624 / 246
 _STRIP_DESIGN_ASPECT = 1125 / 432
+
+
+def apple_strip_sizes() -> tuple[tuple[int, int], tuple[int, int], tuple[int, int]]:
+    """Размеры strip @1x/@2x/@3x как у рабочего Statix pass."""
+    return ((624, 246), (1248, 492), (1872, 738))
 
 
 def png_strip_apple(
@@ -121,7 +127,7 @@ def png_strip_apple(
     *,
     fill: str = "#000000",
 ) -> bytes:
-    """Strip в слот Apple: дизайн-баннер без обрезки, остальное — contain как на сайте."""
+    """Strip edge-to-edge в кадр Statix (624×246…); без letterbox по бокам."""
     img = Image.open(BytesIO(raw)).convert("RGBA")
     try:
         transposed = ImageOps.exif_transpose(img)
@@ -130,16 +136,17 @@ def png_strip_apple(
     except OSError:
         pass
     aspect = img.width / max(1, img.height)
-    # Уже сделано под карточку (~1125×432) — в слот целиком, без crop слева/справа.
-    if abs(aspect - _STRIP_DESIGN_ASPECT) <= 0.08:
+    target_aspect = size[0] / max(1, size[1])
+    # Баннер под Wallet/AddPass (~2.5–2.6) — вписать без полей (лёгкий stretch).
+    if (
+        abs(aspect - _STRIP_STATIX_ASPECT) <= 0.12
+        or abs(aspect - _STRIP_DESIGN_ASPECT) <= 0.12
+        or abs(aspect - target_aspect) <= 0.08
+    ):
         return _to_png(img.resize(size, Image.Resampling.LANCZOS))
-    pad = _strip_pad_rgba(img, fill)
-    fitted = ImageOps.contain(img, size, Image.Resampling.LANCZOS)
-    canvas = Image.new("RGBA", size, pad)
-    ox = (size[0] - fitted.width) // 2
-    oy = (size[1] - fitted.height) // 2
-    canvas.paste(fitted, (ox, oy), fitted)
-    return _to_png(canvas)
+    # Иной аспект: cover на весь кадр (как AddPass), без синих/красных полей.
+    del fill
+    return _to_png(_cover(img, size[0], size[1]))
 
 
 def png_icon_apple(raw: bytes, size: tuple[int, int]) -> bytes:

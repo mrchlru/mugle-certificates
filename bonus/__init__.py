@@ -1,3 +1,3 @@
 """Teams Bonus — корпоративные сертификаты (замена Statix Bonus)."""
 
-__version__ = "1.2.110-mass-import-ui"
+__version__ = "1.2.111-statix-strip"

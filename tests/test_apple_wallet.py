@@ -163,8 +163,9 @@ def test_build_pass_json_shows_expiry_when_holder_hidden() -> None:
     body = _build_pass_json(
         cert, SimpleNamespace(full_name="Секрет"), base_url="https://bonus.example", settings=settings
     )
-    secondary = body["storeCard"]["secondaryFields"]
-    assert secondary[0]["key"] == "expires"
-    assert secondary[0]["label"] == "ДЕЙСТВУЕТ ДО"
-    assert secondary[0]["value"] == "11.11.2028"
-    assert all(item["key"] != "holder" for item in secondary)
+    # Дата в auxiliary — иначе secondary раздувает шрифт на весь ряд.
+    assert body["storeCard"]["secondaryFields"] == []
+    auxiliary = body["storeCard"]["auxiliaryFields"]
+    assert auxiliary[0]["key"] == "expires"
+    assert auxiliary[0]["label"] == "ДЕЙСТВУЕТ ДО"
+    assert auxiliary[0]["value"] == "11.11.2028"

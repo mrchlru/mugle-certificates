@@ -18,6 +18,7 @@ from bonus.config import Settings, get_settings
 from bonus.models import Certificate, User
 from bonus.pkpass_fields import face_store_card_apple, wallet_date_layout
 from bonus.pkpass_images import (
+    apple_strip_sizes,
     default_pkpass_logo,
     default_pkpass_strip,
     load_pkpass_media,
@@ -282,9 +283,10 @@ def _pass_images(certificate: Certificate, *, base_url: str) -> dict[str, bytes]
         "logo@3x.png": logo3x,
     }
     if strip_raw:
-        images["strip.png"] = png_strip_apple(strip_raw, (375, 123), fill=fill)
-        images["strip@2x.png"] = png_strip_apple(strip_raw, (750, 246), fill=fill)
-        images["strip@3x.png"] = png_strip_apple(strip_raw, (1125, 369), fill=fill)
+        size_1x, size_2x, size_3x = apple_strip_sizes()
+        images["strip.png"] = png_strip_apple(strip_raw, size_1x, fill=fill)
+        images["strip@2x.png"] = png_strip_apple(strip_raw, size_2x, fill=fill)
+        images["strip@3x.png"] = png_strip_apple(strip_raw, size_3x, fill=fill)
     return images
 
 

@@ -100,18 +100,9 @@ def face_store_card_apple(
     )
     # Срок в подписи владельца — только если владелец на лице.
     date_in_holder = has_holder and date_layout == "owner_label" and bool(expires_value)
-    # Скрытое ФИО: срок слева, чтобы не пропадал вместе с владельцем.
-    if expires_value and not date_in_holder and not has_holder:
-        secondary.append(
-            {
-                "key": "expires",
-                "label": "ДЕЙСТВУЕТ ДО",
-                "value": expires_value,
-            }
-        )
     discount = int(discount_percent or certificate.discount_percent or 0)
     if discount:
-        left_taken = bool(secondary)
+        left_taken = has_holder
         if not left_taken:
             secondary.append({"key": "secondaryPad", "label": "", "value": "\u00a0"})
         secondary.append(
@@ -122,7 +113,9 @@ def face_store_card_apple(
                 "textAlignment": "PKTextAlignmentRight",
             },
         )
-    if expires_value and date_layout == "footer" and has_holder:
+    # Срок не в secondary: один короткий value раздувается на весь ряд.
+    # Statix кладёт лицо без даты; нам нужна дата → auxiliary (мельче).
+    if expires_value and not date_in_holder:
         auxiliary.append(
             {
                 "key": "expires",
