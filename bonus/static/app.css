@@ -2504,6 +2504,16 @@ body.partners-dialog-open {
   margin-bottom: 20px;
 }
 
+.mass-import-actions {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.mass-import-actions .mass-import-form {
+  margin: 0;
+}
+
 .import-progress {
   margin-top: 18px;
 }

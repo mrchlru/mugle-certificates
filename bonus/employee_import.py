@@ -301,6 +301,43 @@ def commit_employee_import(
     return results, issued_ids
 
 
+def build_sample_workbook() -> bytes:
+    """Шаблон Excel «Карта сотрудника» (месячный номинал)."""
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.title = "Карты"
+    headers = (
+        "ФИО",
+        "ООО",
+        "Ресторан / офис",
+        "Должность",
+        "Номинал, ₽ в месяц",
+        "Процент на карточке",
+        "Комментарий",
+        "Телефон",
+    )
+    sheet.append(list(headers))
+    sheet.append(
+        [
+            "Иванов Иван Иванович",
+            "МУГЛЕ",
+            "ХВВ",
+            "Официант",
+            10000,
+            30,
+            "Карта сотрудника",
+            "+7 900 000-00-00",
+        ]
+    )
+    widths = (24, 14, 16, 14, 18, 16, 20, 16)
+    for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
 def build_employee_import_report(rows: list[EmployeeImportResultRow]) -> bytes:
     """XLSX-отчёт для скачивания и рассылки."""
     workbook = Workbook()

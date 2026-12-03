@@ -2284,7 +2284,23 @@ def employee_cards_import_redirect(
     user: User = Depends(require(Role.admin, Role.hr, Role.hrd)),
 ):
     """Старый URL — импорт сотрудников перенесён в Настройки."""
-    return RedirectResponse("/hr/settings#employee-import", status_code=303)
+    return RedirectResponse("/hr/settings#mass-import", status_code=303)
+
+
+@router.get("/hr/settings/employee-import/sample.xlsx")
+def settings_employee_import_sample(
+    user: User = Depends(require(Role.admin)),
+):
+    """Шаблон Excel для массовой загрузки карт сотрудников."""
+    from bonus.employee_import import build_sample_workbook
+
+    return Response(
+        content=build_sample_workbook(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="employee_cards_sample.xlsx"'
+        },
+    )
 
 
 @router.post("/hr/settings/employee-preview")
@@ -2308,7 +2324,7 @@ async def settings_employee_preview(
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
-        return RedirectResponse("/hr/settings#employee-import", status_code=303)
+        return RedirectResponse("/hr/settings#mass-import", status_code=303)
     return _render_settings(request, db, preview=preview)
 
 
@@ -2339,7 +2355,7 @@ def settings_employee_commit(
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
-        return RedirectResponse("/hr/settings#employee-import", status_code=303)
+        return RedirectResponse("/hr/settings#mass-import", status_code=303)
     queued = enqueue_certificates_for_sheets(db, issued_ids) if issued_ids else 0
     created = sum(1 for row in results if row.status == "создана")
     skipped = sum(1 for row in results if row.status == "пропущена")
@@ -2442,7 +2458,7 @@ async def settings_birthday_preview(
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
-        return RedirectResponse("/hr/settings#birthday-import", status_code=303)
+        return RedirectResponse("/hr/settings#mass-import", status_code=303)
     return _render_settings(request, db, birthday_preview=preview)
 
 
@@ -2473,7 +2489,7 @@ def settings_birthday_commit(
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
-        return RedirectResponse("/hr/settings#birthday-import", status_code=303)
+        return RedirectResponse("/hr/settings#mass-import", status_code=303)
     queued = enqueue_certificates_for_sheets(db, issued_ids) if issued_ids else 0
     created = sum(1 for row in results if row.status == "создана")
     skipped = sum(1 for row in results if row.status == "пропущена")
@@ -2563,7 +2579,7 @@ async def settings_barter_preview(
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
-        return RedirectResponse("/hr/settings#barter-import", status_code=303)
+        return RedirectResponse("/hr/settings#mass-import", status_code=303)
     return _render_settings(request, db, barter_preview=preview)
 
 
@@ -2594,7 +2610,7 @@ def settings_barter_commit(
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
-        return RedirectResponse("/hr/settings#barter-import", status_code=303)
+        return RedirectResponse("/hr/settings#mass-import", status_code=303)
     queued = enqueue_certificates_for_sheets(db, issued_ids) if issued_ids else 0
     created = sum(1 for row in results if row.status == "создана")
     skipped = sum(1 for row in results if row.status == "пропущена")
@@ -2742,7 +2758,7 @@ def settings_spasibo_commit(
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
-        return RedirectResponse("/hr/settings#spasibo-connect", status_code=303)
+        return RedirectResponse("/hr/settings#mass-import", status_code=303)
     linked = sum(1 for row in results if row.status in {"привязано", "обновлено"})
     skipped = sum(1 for row in results if row.status == "пропущена")
     failed = sum(1 for row in results if row.status == "ошибка")
