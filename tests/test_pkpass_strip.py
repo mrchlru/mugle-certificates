@@ -43,10 +43,14 @@ def test_png_strip_apple_contains_full_image_like_web() -> None:
 
 def test_png_strip_apple_photo_pads_with_card_color_not_edge_red() -> None:
     """Пёстрое фото: поля contain = цвет карты, не медиана красных краёв."""
-    src = Image.new("RGB", (900, 400), (180, 40, 40))
-    for x in range(100, 800):
-        for y in range(40, 360):
-            src.putpixel((x, y), (40, 120, 200))
+    src = Image.new("RGB", (900, 400), (40, 120, 200))
+    # Разноцветная рамка (как у фото еды), не однотонный арт.
+    for x in range(900):
+        src.putpixel((x, 0), (200, 30, 30) if x % 2 == 0 else (20, 180, 40))
+        src.putpixel((x, 399), (30, 30, 200) if x % 3 == 0 else (220, 120, 20))
+    for y in range(400):
+        src.putpixel((0, y), (180, 40, 40) if y % 2 == 0 else (40, 40, 180))
+        src.putpixel((899, y), (40, 180, 40) if y % 2 == 0 else (180, 40, 180))
     buf = BytesIO()
     src.save(buf, format="PNG")
     out = Image.open(BytesIO(png_strip_apple(buf.getvalue(), (375, 123), fill="#1A2A6B")))
