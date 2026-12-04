@@ -1104,6 +1104,140 @@ def apply_batch_hr_adjustments(
     )
 
 
+@dataclass(frozen=True)
+class BatchLifecycleItem:
+    """Результат блокировки или удаления одной карты в пакете."""
+
+    certificate_id: int
+    public_number: str
+    ok: bool
+    message: str
+
+
+@dataclass(frozen=True)
+class BatchLifecycleResult:
+    """Итог пакетной блокировки или удаления."""
+
+    items: tuple[BatchLifecycleItem, ...]
+    applied: int
+
+
+def apply_batch_block(
+    db: Session,
+    actor: User,
+    certificate_ids: list[int],
+    *,
+    blocked: bool = True,
+) -> BatchLifecycleResult:
+    """Блокирует или разблокирует выбранные карты так же, как одиночное действие."""
+    ids = _unique_positive_ids(certificate_ids)
+    if not ids:
+        raise BonusError("Не выбрано ни одной карты")
+    items: list[BatchLifecycleItem] = []
+    applied = 0
+    for certificate_id in ids:
+        certificate = db.get(Certificate, certificate_id)
+        if certificate is None or certificate.is_deleted:
+            items.append(
+                BatchLifecycleItem(
+                    certificate_id=certificate_id,
+                    public_number="",
+                    ok=False,
+                    message="Карта не найдена или уже удалена",
+                )
+            )
+            continue
+        number = certificate.public_number or str(certificate.id)
+        try:
+            set_blocked(db, certificate, actor, blocked)
+        except BonusError as exc:
+            items.append(
+                BatchLifecycleItem(
+                    certificate_id=certificate_id,
+                    public_number=number,
+                    ok=False,
+                    message=exc.message,
+                )
+            )
+            continue
+        applied += 1
+        items.append(
+            BatchLifecycleItem(
+                certificate_id=certificate_id,
+                public_number=number,
+                ok=True,
+                message="Заблокирована" if blocked else "Разблокирована",
+            )
+        )
+    return BatchLifecycleResult(items=tuple(items), applied=applied)
+
+
+def apply_batch_delete(
+    db: Session,
+    actor: User,
+    certificate_ids: list[int],
+) -> BatchLifecycleResult:
+    """Удаляет выбранные карты так же, как одиночное удаление (Sheets в очередь)."""
+    if actor.role != Role.admin:
+        raise BonusError("Удалять карты может только главный администратор")
+    ids = _unique_positive_ids(certificate_ids)
+    if not ids:
+        raise BonusError("Не выбрано ни одной карты")
+    items: list[BatchLifecycleItem] = []
+    applied = 0
+    for certificate_id in ids:
+        certificate = db.get(Certificate, certificate_id)
+        if certificate is None or certificate.is_deleted:
+            items.append(
+                BatchLifecycleItem(
+                    certificate_id=certificate_id,
+                    public_number="",
+                    ok=False,
+                    message="Карта не найдена или уже удалена",
+                )
+            )
+            continue
+        number = certificate.public_number or str(certificate.id)
+        try:
+            delete_certificate(db, certificate, actor)
+        except BonusError as exc:
+            items.append(
+                BatchLifecycleItem(
+                    certificate_id=certificate_id,
+                    public_number=number,
+                    ok=False,
+                    message=exc.message,
+                )
+            )
+            continue
+        applied += 1
+        items.append(
+            BatchLifecycleItem(
+                certificate_id=certificate_id,
+                public_number=number,
+                ok=True,
+                message="Удалена",
+            )
+        )
+    return BatchLifecycleResult(items=tuple(items), applied=applied)
+
+
+def _unique_positive_ids(certificate_ids: list[int]) -> list[int]:
+    """Уникальные положительные id с сохранением порядка."""
+    seen: set[int] = set()
+    result: list[int] = []
+    for raw in certificate_ids:
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if value <= 0 or value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+    return result
+
+
 def set_blocked(db: Session, certificate: Certificate, actor: User, blocked: bool) -> int:
     """Закрывает или снова открывает списания по сертификату.
 

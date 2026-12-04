@@ -102,8 +102,11 @@ from bonus.roles import (
 )
 from bonus.security import flash, safe_next
 from bonus.services import (
+    BatchLifecycleItem,
     BonusError,
     IssueDraft,
+    apply_batch_block,
+    apply_batch_delete,
     apply_batch_hr_adjustments,
     create_staff,
     credit_certificate,
@@ -343,6 +346,108 @@ def dashboard_batch_adjust(
     return RedirectResponse("/hr", status_code=303)
 
 
+@router.post("/hr/batch-block")
+def dashboard_batch_block(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin, Role.hr, Role.hrd)),
+    certificate_ids: str = Form(""),
+    blocked: str = Form("1"),
+    csrf_token: str = Form(""),
+):
+    """Пакетно блокирует или разблокирует выбранные карты сводки."""
+    try:
+        guard_csrf(request, csrf_token)
+        ids = _parse_certificate_id_list(certificate_ids)
+        do_block = blocked != "0"
+        result = apply_batch_block(db, user, ids, blocked=do_block)
+        fail_items = [item for item in result.items if not item.ok]
+        write_audit(
+            db,
+            actor=user,
+            action=AuditAction.certificate_block if do_block else AuditAction.certificate_unblock,
+            summary=(
+                f"Пакет: {'блокировка' if do_block else 'разблокировка'} "
+                f"{result.applied} из {len(result.items)}"
+            ),
+            target_type="batch",
+            target_id=None,
+            detail=_batch_lifecycle_audit_detail(result.items),
+        )
+        flash(
+            request,
+            f"{'Заблокировано' if do_block else 'Разблокировано'}: "
+            f"{result.applied} из {len(result.items)} карт.",
+            "ok",
+        )
+        if fail_items:
+            flash(
+                request,
+                f"Пропущено {len(fail_items)} карт — см. журнал аудита.",
+                "bad",
+            )
+    except BonusError as exc:
+        flash(request, exc.message, "bad")
+    return RedirectResponse("/hr", status_code=303)
+
+
+@router.post("/hr/batch-delete")
+def dashboard_batch_delete(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin)),
+    certificate_ids: str = Form(""),
+    confirm: str = Form(""),
+    csrf_token: str = Form(""),
+):
+    """Пакетно удаляет выбранные карты; Sheets — через очередь delete."""
+    try:
+        guard_csrf(request, csrf_token)
+        if confirm.strip().upper() != "УДАЛИТЬ":
+            raise BonusError("Чтобы удалить карты, введите слово УДАЛИТЬ")
+        ids = _parse_certificate_id_list(certificate_ids)
+        result = apply_batch_delete(db, user, ids)
+        fail_items = [item for item in result.items if not item.ok]
+        write_audit(
+            db,
+            actor=user,
+            action=AuditAction.certificate_delete,
+            summary=f"Пакет: удаление {result.applied} из {len(result.items)}",
+            target_type="batch",
+            target_id=None,
+            detail=_batch_lifecycle_audit_detail(result.items),
+        )
+        flash(
+            request,
+            f"Удалено {result.applied} из {len(result.items)} карт "
+            "(строки в Google Sheets уйдут через очередь).",
+            "ok",
+        )
+        if fail_items:
+            flash(
+                request,
+                f"Пропущено {len(fail_items)} карт — см. журнал аудита.",
+                "bad",
+            )
+    except BonusError as exc:
+        flash(request, exc.message, "bad")
+    return RedirectResponse("/hr", status_code=303)
+
+
+def _batch_lifecycle_audit_detail(items: tuple[BatchLifecycleItem, ...] | list[BatchLifecycleItem]) -> str:
+    """Короткий список результатов пакета для аудита."""
+    rows = list(items)
+    parts = [
+        f"{item.public_number or item.certificate_id}: {item.message}"
+        for item in rows[:20]
+    ]
+    extra = len(rows) - len(parts)
+    text = "; ".join(parts)
+    if extra > 0:
+        text = f"{text}; …ещё {extra}"
+    return text[:500]
+
+
 @router.get("/hr/dashboard")
 def admin_dashboard_page(
     request: Request,
@@ -478,7 +583,6 @@ async def issue_submit(
             one_shot = len(part_drafts) == 1 and (
                 segment.single_use or ledger_is_single_use(sheet)
             )
-        show_wallets = user.role == Role.admin and form.get("show_wallet_buttons") == "1"
         total_nominal = sum(item.nominal for item in part_drafts)
         issued = issue_certificate(
             db,
@@ -504,7 +608,7 @@ async def issue_submit(
                 ledger_sheet=sheet.value,
                 company=company,
                 birth_date=born,
-                show_wallet_buttons=show_wallets,
+                show_wallet_buttons=False,
                 parts=tuple(part_drafts),
             ),
             user,

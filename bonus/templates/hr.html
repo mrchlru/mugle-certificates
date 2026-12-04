@@ -58,6 +58,15 @@
 <div class="summary-batch-bar" id="summary-batch-root" data-csrf="{{ csrf }}">
   <div class="summary-batch-actions">
     <button type="button" class="btn soft" id="summary-batch-open" disabled>Действие для выбранных…</button>
+    <form method="post" action="/hr/batch-block" class="inline-form" id="summary-batch-block-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="certificate_ids" value="" data-lifecycle-ids>
+      <input type="hidden" name="blocked" value="1">
+      <button type="submit" class="btn soft" disabled data-lifecycle-btn>Заблокировать</button>
+    </form>
+    {% if user and user.role.value == 'admin' %}
+    <button type="button" class="btn danger" id="summary-batch-delete-open" disabled data-lifecycle-btn>Удалить…</button>
+    {% endif %}
     {% if wallet_pilot_enabled|default(false) %}
     <form method="post" action="/hr/wallet-access/batch" class="inline-form summary-wallet-batch" id="wallet-batch-grant">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
@@ -129,6 +138,25 @@
     </tbody>
   </table>
 </div>
+{% if user and user.role.value == 'admin' %}
+<dialog id="summary-batch-delete-dialog" class="hr-batch-dialog">
+  <div class="hr-batch-dialog-inner">
+    <h2>Удалить выбранные карты</h2>
+    <p class="muted design-hint">Как одиночное удаление: карты пропадут из сводки, в Google Sheets строки уйдут через очередь. Действие только для администратора.</p>
+    <form method="post" action="/hr/batch-delete" id="summary-batch-delete-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="certificate_ids" id="summary-batch-delete-ids" value="">
+      <label class="field">Введите УДАЛИТЬ
+        <input name="confirm" autocomplete="off" required placeholder="УДАЛИТЬ">
+      </label>
+      <div class="hr-batch-foot">
+        <button type="button" class="btn ghost" id="summary-batch-delete-cancel">Отмена</button>
+        <button type="submit" class="btn danger">Удалить навсегда</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}
 <dialog id="summary-batch-dialog" class="hr-batch-dialog">
   <div class="hr-batch-dialog-inner">
     <h2>Нескольким картам</h2>
@@ -263,6 +291,12 @@
     document.querySelectorAll("[data-wallet-btn]").forEach(function (btn) {
       btn.disabled = n === 0;
     });
+    document.querySelectorAll("[data-lifecycle-ids]").forEach(function (el) {
+      el.value = idStr;
+    });
+    document.querySelectorAll("[data-lifecycle-btn]").forEach(function (btn) {
+      btn.disabled = n === 0;
+    });
   }
 
   function syncPickAll() {
@@ -326,6 +360,44 @@
   if (batchForm && batchDialog) {
     batchForm.addEventListener("submit", function () {
       batchDialog.close();
+    });
+  }
+
+  var blockForm = document.getElementById("summary-batch-block-form");
+  if (blockForm) {
+    blockForm.addEventListener("submit", function (event) {
+      var n = pickedCount();
+      if (!n) {
+        event.preventDefault();
+        return;
+      }
+      if (!window.confirm("Заблокировать выбранные карты (" + n + ")?")) {
+        event.preventDefault();
+      }
+    });
+  }
+
+  var deleteDialog = document.getElementById("summary-batch-delete-dialog");
+  var deleteOpen = document.getElementById("summary-batch-delete-open");
+  var deleteCancel = document.getElementById("summary-batch-delete-cancel");
+  var deleteForm = document.getElementById("summary-batch-delete-form");
+  var deleteIds = document.getElementById("summary-batch-delete-ids");
+  if (deleteOpen && deleteDialog && deleteForm && deleteIds) {
+    deleteOpen.addEventListener("click", function () {
+      var ids = pickedIds();
+      if (!ids.length) return;
+      deleteIds.value = ids.join(" ");
+      var confirmInput = deleteForm.querySelector('input[name="confirm"]');
+      if (confirmInput) confirmInput.value = "";
+      deleteDialog.showModal();
+    });
+  }
+  if (deleteCancel && deleteDialog) {
+    deleteCancel.addEventListener("click", function () { deleteDialog.close(); });
+  }
+  if (deleteForm && deleteDialog) {
+    deleteForm.addEventListener("submit", function () {
+      deleteDialog.close();
     });
   }
 

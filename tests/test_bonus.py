@@ -30,6 +30,8 @@ from bonus.accrual import apply_monthly_accruals
 from bonus.services import (
     BonusError,
     IssueDraft,
+    apply_batch_block,
+    apply_batch_delete,
     apply_batch_hr_adjustments,
     apply_expiry_writeoff,
     create_staff,
@@ -671,6 +673,45 @@ def test_batch_hr_adjustments_sets_single_use_flag() -> None:
     assert off.single_use_applied == 1
     db.refresh(first)
     assert first.single_use is False
+
+
+def test_batch_block_and_delete_selected_certificates() -> None:
+    """Пакет: блокировка как одиночная, удаление только admin + очередь Sheets."""
+    from bonus.models import SheetsSyncJob
+
+    db = _db()
+    hr = _person(db, "hr-life", Role.hr)
+    admin = _person(db, "admin-life", Role.admin)
+    first = issue_certificate(db, _draft(1_000_00), hr, sync_external=False).certificate
+    second = issue_certificate(db, _draft(2_000_00), hr, sync_external=False).certificate
+
+    blocked = apply_batch_block(db, hr, [first.id, second.id], blocked=True)
+    assert blocked.applied == 2
+    assert all(item.ok for item in blocked.items)
+    db.refresh(first)
+    db.refresh(second)
+    assert first.status.value == "blocked"
+    assert second.status.value == "blocked"
+
+    with pytest.raises(BonusError):
+        apply_batch_delete(db, hr, [first.id])
+
+    deleted = apply_batch_delete(db, admin, [first.id, second.id])
+    assert deleted.applied == 2
+    db.refresh(first)
+    db.refresh(second)
+    assert first.is_deleted is True
+    assert second.is_deleted is True
+    jobs = list(
+        db.scalars(
+            select(SheetsSyncJob).where(
+                SheetsSyncJob.certificate_id.in_([first.id, second.id])
+            )
+        ).all()
+    )
+    assert len(jobs) == 2
+    assert all(job.job_kind == "delete" for job in jobs)
+    assert all(job.status == "pending" for job in jobs)
 
 
 def test_set_certificate_single_use_on_card() -> None:
