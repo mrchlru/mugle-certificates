@@ -51,7 +51,8 @@ WALLET_TEAM_NAME=Когниум — Бюро Технологических Ре
    - Android (Wallet Passes): заголовок `AndroidPass <token>`
 2. При списании/начислении очередь `wallet_sync_jobs` пересобирает pass и шлёт push:
    - iOS → **APNs** (пустой push)
-   - Android → `POST https://walletpasses.appspot.com/api/v1/push` (без API-ключа; при 429 ждём `Retry-After` и повторяем)
+   - Android → `POST https://walletpasses.appspot.com/api/v1/push`  
+     (`WALLETPASSES_API_KEY` в заголовке `Authorization`; при 429 коротко ждём и повторяем)
 3. Устройство само забирает новый `.pkpass` с нашего `/passkit/v1/passes/...`
 
 После деплоя поддержки Android карту в Wallet Passes нужно **удалить и добавить заново**, чтобы приложение зарегистрировало push-токен.

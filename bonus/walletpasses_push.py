@@ -1,4 +1,4 @@
-"""Push обновлений в Wallet Passes (Android) без API-ключа."""
+"""Push обновлений в Wallet Passes (Android), опционально с API-ключом."""
 
 from __future__ import annotations
 
@@ -7,12 +7,15 @@ import time
 
 import httpx
 
+from bonus.config import get_settings
+
 logger = logging.getLogger("bonus.walletpasses_push")
 
 _PUSH_URL = "https://walletpasses.appspot.com/api/v1/push"
 _MAX_RETRIES = 3
-# Публичный лимит: 5 push/сек — после 429 ждём Retry-After.
 _DEFAULT_RETRY_AFTER_SEC = 1.0
+# Не блокируем воркер на часы из публичного Retry-After.
+_MAX_RETRY_AFTER_SEC = 5.0
 
 
 def push_android_tokens(*, pass_type: str, push_tokens: list[str]) -> int:
@@ -25,10 +28,11 @@ def push_android_tokens(*, pass_type: str, push_tokens: list[str]) -> int:
         "passTypeIdentifier": cleaned_type,
         "pushTokens": tokens,
     }
+    headers = _auth_headers()
     for attempt in range(_MAX_RETRIES):
         try:
             with httpx.Client(timeout=15.0) as client:
-                response = client.post(_PUSH_URL, json=payload)
+                response = client.post(_PUSH_URL, json=payload, headers=headers or None)
         except Exception:
             logger.exception(
                 "Wallet Passes push transport error type=%s tokens=%s",
@@ -41,19 +45,29 @@ def push_android_tokens(*, pass_type: str, push_tokens: list[str]) -> int:
         if response.status_code == 429:
             wait = _retry_after_seconds(response)
             logger.warning(
-                "Wallet Passes rate limit, wait=%.1fs attempt=%s",
+                "Wallet Passes rate limit, wait=%.1fs attempt=%s has_key=%s",
                 wait,
                 attempt + 1,
+                bool(headers),
             )
             time.sleep(wait)
             continue
         logger.warning(
-            "Wallet Passes push HTTP %s body=%s",
+            "Wallet Passes push HTTP %s body=%s has_key=%s",
             response.status_code,
             (response.text or "")[:160],
+            bool(headers),
         )
         return 0
     return 0
+
+
+def _auth_headers() -> dict[str, str]:
+    """Authorization с API-ключом Wallet Passes, если задан в env."""
+    key = (get_settings().walletpasses_api_key or "").strip()
+    if not key:
+        return {}
+    return {"Authorization": key}
 
 
 def _unique_tokens(push_tokens: list[str]) -> list[str]:
@@ -70,11 +84,12 @@ def _unique_tokens(push_tokens: list[str]) -> list[str]:
 
 
 def _retry_after_seconds(response: httpx.Response) -> float:
-    """Секунды ожидания из Retry-After или дефолт."""
+    """Секунды ожидания из Retry-After, с потолком для воркера."""
     raw = (response.headers.get("Retry-After") or "").strip()
     if not raw:
         return _DEFAULT_RETRY_AFTER_SEC
     try:
-        return max(_DEFAULT_RETRY_AFTER_SEC, float(raw))
+        wait = float(raw)
     except ValueError:
         return _DEFAULT_RETRY_AFTER_SEC
+    return min(_MAX_RETRY_AFTER_SEC, max(_DEFAULT_RETRY_AFTER_SEC, wait))

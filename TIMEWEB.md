@@ -48,6 +48,7 @@
 | `WALLET_PROVIDER` | Fallback без БД: `walletwallet`, `addpass` или `local` |
 | `WALLETWALLET_API_KEY` | Ключ WalletWallet (`ww_live_…` или 32 hex). Серверный секрет; в админке можно выключить генератор |
 | `ADDPASS_API_KEY` | Ключ AddPass (Bearer). Только server-side env Timeweb — не в чат и не в браузер. Без ключа AddPass не вызывается |
+| `WALLETPASSES_API_KEY` | Ключ push API Wallet Passes (Android). Ставится в `Authorization` как есть. Без ключа push идёт в общий лимит и часто ловит 429 |
 | `APP_PUBLIC_URL` | Публичный адрес сайта (QR, ссылки на обороте pass). Картинки pass — data URI из шаблонов |
 | `WALLET_TEAM_URL` | Ссылка для «Разработано Когниум…» на обороте pass (синяя inline-ссылка в Apple Wallet). Пусто — поле не показывается |
 | `WALLET_TEAM_NAME` | Текст бренда на обороте (по умолчанию `Когниум — Бюро Технологических Решений`) |
