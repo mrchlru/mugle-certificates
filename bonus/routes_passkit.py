@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, Request, Response
@@ -12,14 +13,22 @@ from sqlalchemy.orm import Session, joinedload
 
 from bonus.config import get_settings
 from bonus.db import get_db
-from bonus.models import Certificate, WalletDeviceRegistration, WalletPass
-from bonus.wallet_cache import load_cached_pkpass, save_cached_pkpass
+from bonus.models import Certificate, WalletDevicePlatform, WalletDeviceRegistration, WalletPass
+from bonus.wallet_cache import load_cached_pkpass
 from bonus.wallet_service import ensure_wallet_pass
 
 logger = logging.getLogger("bonus.passkit")
 
 router = APIRouter(prefix="/passkit")
 PKPASS_NAME = "teams-bonus.pkpass"
+
+
+@dataclass(frozen=True)
+class PassAuthHeader:
+    """Разобранный Authorization: ApplePass / AndroidPass."""
+
+    token: str
+    platform: WalletDevicePlatform
 
 
 @router.post(
@@ -33,8 +42,11 @@ async def register_device(
     db: Session = Depends(get_db),
     authorization: str = Header(""),
 ) -> Response:
-    """Устройство добавляет pass — сохраняем pushToken."""
-    pass_row = _authorized_pass(db, serial_number, pass_type_id, authorization)
+    """Устройство добавляет pass — сохраняем pushToken и платформу."""
+    auth = _parse_pass_auth(authorization)
+    if auth is None:
+        return Response(status_code=401)
+    pass_row = _authorized_pass(db, serial_number, pass_type_id, auth.token)
     if pass_row is None:
         return Response(status_code=401)
     try:
@@ -57,10 +69,12 @@ async def register_device(
             device_library_id=device_library_id[:128],
             pass_type_id=pass_type_id[:120],
             serial=serial_number[:80],
+            platform=auth.platform,
             created_at=now,
         )
         db.add(row)
     row.push_token = push_token[:200]
+    row.platform = auth.platform
     row.certificate_id = pass_row.certificate_id
     row.updated_at = now
     db.commit()
@@ -78,7 +92,8 @@ def unregister_device(
     authorization: str = Header(""),
 ) -> Response:
     """Устройство удаляет pass."""
-    if _authorized_pass(db, serial_number, pass_type_id, authorization) is None:
+    auth = _parse_pass_auth(authorization)
+    if auth is None or _authorized_pass(db, serial_number, pass_type_id, auth.token) is None:
         return Response(status_code=401)
     row = db.scalar(
         select(WalletDeviceRegistration).where(
@@ -135,7 +150,10 @@ def get_latest_pass(
     authorization: str = Header(""),
 ) -> Response:
     """Актуальный .pkpass для устройства."""
-    pass_row = _authorized_pass(db, serial_number, pass_type_id, authorization)
+    auth = _parse_pass_auth(authorization)
+    if auth is None:
+        return Response(status_code=401)
+    pass_row = _authorized_pass(db, serial_number, pass_type_id, auth.token)
     if pass_row is None:
         return Response(status_code=401)
     certificate = db.scalar(
@@ -177,15 +195,15 @@ def _authorized_pass(
     db: Session,
     serial_number: str,
     pass_type_id: str,
-    authorization: str,
+    token: str,
 ) -> WalletPass | None:
-    """Проверяет Authorization: ApplePass <token> и passType."""
+    """Проверяет authenticationToken и passType."""
     settings = get_settings()
     expected_type = (settings.apple_pass_type_id or "").strip()
     if expected_type and pass_type_id != expected_type:
         return None
-    token = _parse_apple_pass_auth(authorization)
-    if not token:
+    cleaned = (token or "").strip()
+    if not cleaned:
         return None
     row = db.scalar(
         select(WalletPass).where(
@@ -197,19 +215,37 @@ def _authorized_pass(
         return None
     stored = (row.auth_token or "").strip()
     fallback = (settings.apple_pass_auth_token or "").strip()
-    if stored and stored == token:
+    if stored and stored == cleaned:
         return row
-    if not stored and fallback and fallback == token:
+    if not stored and fallback and fallback == cleaned:
         return row
     return None
 
 
-def _parse_apple_pass_auth(authorization: str) -> str:
+def _parse_pass_auth(authorization: str) -> PassAuthHeader | None:
+    """Разбирает Authorization: ApplePass|AndroidPass <token>."""
     text = (authorization or "").strip()
-    prefix = "ApplePass "
-    if text.startswith(prefix):
-        return text[len(prefix) :].strip()
-    return ""
+    apple_prefix = "ApplePass "
+    android_prefix = "AndroidPass "
+    if text.startswith(apple_prefix):
+        token = text[len(apple_prefix) :].strip()
+        if not token:
+            return None
+        return PassAuthHeader(token=token, platform=WalletDevicePlatform.apple)
+    if text.startswith(android_prefix):
+        token = text[len(android_prefix) :].strip()
+        if not token:
+            return None
+        return PassAuthHeader(token=token, platform=WalletDevicePlatform.android)
+    return None
+
+
+def _parse_apple_pass_auth(authorization: str) -> str:
+    """Совместимость со старыми тестами: только токен ApplePass."""
+    auth = _parse_pass_auth(authorization)
+    if auth is None or auth.platform is not WalletDevicePlatform.apple:
+        return ""
+    return auth.token
 
 
 def _http_date(value: datetime | None) -> str:

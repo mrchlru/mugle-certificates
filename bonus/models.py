@@ -97,6 +97,13 @@ class AccrualPeriod(str, enum.Enum):
     yearly = "yearly"
 
 
+class WalletDevicePlatform(str, enum.Enum):
+    """Откуда зарегистрировалось устройство PassKit."""
+
+    apple = "apple"
+    android = "android"
+
+
 class User(Base):
     """Сотрудник, управляющий или HR."""
 
@@ -417,7 +424,7 @@ class WalletPass(Base):
 
 
 class WalletDeviceRegistration(Base):
-    """Регистрация устройства Apple Wallet на обновления pass."""
+    """Регистрация устройства Apple Wallet / Wallet Passes на обновления pass."""
 
     __tablename__ = "wallet_device_registrations"
     __table_args__ = (
@@ -434,6 +441,11 @@ class WalletDeviceRegistration(Base):
     push_token: Mapped[str] = mapped_column(String(200), default="")
     pass_type_id: Mapped[str] = mapped_column(String(120), index=True)
     serial: Mapped[str] = mapped_column(String(80), index=True)
+    platform: Mapped[WalletDevicePlatform] = mapped_column(
+        Enum(WalletDevicePlatform, native_enum=False, length=16),
+        default=WalletDevicePlatform.apple,
+        index=True,
+    )
     certificate_id: Mapped[int | None] = mapped_column(
         ForeignKey("certificates.id"),
         nullable=True,

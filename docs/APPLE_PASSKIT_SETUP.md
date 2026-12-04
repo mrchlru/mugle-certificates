@@ -46,8 +46,12 @@ WALLET_TEAM_NAME=Когниум — Бюро Технологических Ре
 
 ## 4. Как работают обновления
 
-1. Пользователь добавляет `.pkpass` → iPhone регистрируется на `GET/POST /passkit/v1/...`
-2. При списании/начислении очередь пересобирает pass и шлёт **APNs** (пустой push)
-3. Телефон сам забирает новый `.pkpass` с нашего сервера
+1. Пользователь добавляет `.pkpass` → устройство регистрируется на `POST /passkit/v1/devices/...`
+   - iPhone: заголовок `ApplePass <token>`
+   - Android (Wallet Passes): заголовок `AndroidPass <token>`
+2. При списании/начислении очередь `wallet_sync_jobs` пересобирает pass и шлёт push:
+   - iOS → **APNs** (пустой push)
+   - Android → `POST https://walletpasses.appspot.com/api/v1/push` (без API-ключа; при 429 ждём `Retry-After` и повторяем)
+3. Устройство само забирает новый `.pkpass` с нашего `/passkit/v1/passes/...`
 
-Android (Wallet Passes): тот же `.pkpass`; push-обновлений Apple там нет — повторное «Добавить» при необходимости.
+После деплоя поддержки Android карту в Wallet Passes нужно **удалить и добавить заново**, чтобы приложение зарегистрировало push-токен.

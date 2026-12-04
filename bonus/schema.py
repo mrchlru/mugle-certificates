@@ -304,6 +304,7 @@ def ensure_schema(engine: Engine) -> None:
                 push_token VARCHAR(200) DEFAULT '',
                 pass_type_id VARCHAR(120) NOT NULL,
                 serial VARCHAR(80) NOT NULL,
+                platform VARCHAR(16) DEFAULT 'apple',
                 certificate_id INTEGER,
                 created_at TIMESTAMP,
                 updated_at TIMESTAMP,
@@ -311,6 +312,13 @@ def ensure_schema(engine: Engine) -> None:
             )
             """
         )
+    else:
+        reg_cols = {c["name"] for c in inspector.get_columns("wallet_device_registrations")}
+        if "platform" not in reg_cols:
+            statements.append(
+                "ALTER TABLE wallet_device_registrations "
+                "ADD COLUMN platform VARCHAR(16) DEFAULT 'apple'"
+            )
     if "wallet_sync_jobs" not in tables:
         statements.append(
             """
