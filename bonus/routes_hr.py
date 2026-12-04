@@ -1639,26 +1639,36 @@ def wallet_access_batch(
     user: User = Depends(require(Role.admin)),
     certificate_ids: str = Form(""),
     allow: str = Form("1"),
+    next: str = Form("/hr"),
     csrf_token: str = Form(""),
 ):
     """Массовая выдача или снятие Wallet по выбранным id."""
     from bonus.wallet_access import set_wallet_allowed_bulk
 
+    back = safe_next(next, "/hr")
     try:
         guard_csrf(request, csrf_token)
         ids = _parse_certificate_id_list(certificate_ids)
         if not ids:
-            raise BonusError("Не выбрано ни одной карты")
+            raise BonusError("Не выбрано ни одной карты — отметьте строки и нажмите снова")
         count = set_wallet_allowed_bulk(db, ids, allowed=allow == "1", actor=user)
     except BonusError as exc:
         flash(request, exc.message, "bad")
-        return RedirectResponse("/hr", status_code=303)
-    flash(
-        request,
-        f"Wallet: обновлено карт {count}"
-        + (" (выпуск pass в очереди)" if allow == "1" and count else ""),
-    )
-    return RedirectResponse("/hr", status_code=303)
+        return RedirectResponse(back, status_code=303)
+    if count <= 0:
+        flash(
+            request,
+            "Wallet: у выбранных карт доступ уже был в нужном состоянии (0 изменений).",
+            "ok",
+        )
+    else:
+        flash(
+            request,
+            f"Wallet: обновлено карт {count}"
+            + (" · выпуск pass поставлен в очередь" if allow == "1" else ""),
+            "ok",
+        )
+    return RedirectResponse(back, status_code=303)
 
 
 @router.post("/hr/wallet-access/filter")

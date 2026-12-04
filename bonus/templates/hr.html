@@ -71,12 +71,14 @@
     <form method="post" action="/hr/wallet-access/batch" class="inline-form summary-wallet-batch" id="wallet-batch-grant">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <input type="hidden" name="certificate_ids" value="" data-wallet-ids>
+      <input type="hidden" name="next" value="" data-summary-next>
       <input type="hidden" name="allow" value="1">
       <button type="submit" class="btn soft" disabled data-wallet-btn>Выдать Wallet</button>
     </form>
     <form method="post" action="/hr/wallet-access/batch" class="inline-form summary-wallet-batch">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <input type="hidden" name="certificate_ids" value="" data-wallet-ids>
+      <input type="hidden" name="next" value="" data-summary-next>
       <input type="hidden" name="allow" value="0">
       <button type="submit" class="btn soft" disabled data-wallet-btn>Забрать Wallet</button>
     </form>
@@ -271,20 +273,30 @@
   var daysInput = document.getElementById("summary-days-input");
   var daysLabel = document.getElementById("summary-days-label");
 
+  function selectedIdString() {
+    if (!body) return "";
+    var sel = body.querySelectorAll("input.summary-pick:checked");
+    var parts = [];
+    for (var i = 0; i < sel.length; i++) parts.push(sel[i].value);
+    return parts.join(" ");
+  }
+
+  function summaryNextPath() {
+    var path = window.location.pathname || "/hr";
+    var search = window.location.search || "";
+    return path + search;
+  }
+
   function syncBatchBar() {
-    if (!batchOpen || !batchHint) return;
     var n = pickedCount();
-    batchOpen.disabled = n === 0;
-    batchHint.textContent = n ? ("Выбрано карт: " + n) : "Отметьте строки в таблице.";
+    var idStr = selectedIdString();
+    var nextPath = summaryNextPath();
+    if (batchOpen) batchOpen.disabled = n === 0;
+    if (batchHint) {
+      batchHint.textContent = n ? ("Выбрано карт: " + n) : "Отметьте строки в таблице.";
+    }
     if (extendPanel) extendPanel.hidden = n === 0;
     if (extendCount) extendCount.textContent = "Выбрано: " + n;
-    var idStr = "";
-    if (body && n) {
-      var sel = body.querySelectorAll("input.summary-pick:checked");
-      var parts = [];
-      for (var i = 0; i < sel.length; i++) parts.push(sel[i].value);
-      idStr = parts.join(" ");
-    }
     document.querySelectorAll("[data-wallet-ids]").forEach(function (el) {
       el.value = idStr;
     });
@@ -296,6 +308,9 @@
     });
     document.querySelectorAll("[data-lifecycle-btn]").forEach(function (btn) {
       btn.disabled = n === 0;
+    });
+    document.querySelectorAll("[data-summary-next]").forEach(function (el) {
+      el.value = nextPath;
     });
   }
 
@@ -366,16 +381,33 @@
   var blockForm = document.getElementById("summary-batch-block-form");
   if (blockForm) {
     blockForm.addEventListener("submit", function (event) {
-      var n = pickedCount();
-      if (!n) {
+      var ids = pickedIds();
+      if (!ids.length) {
         event.preventDefault();
         return;
       }
-      if (!window.confirm("Заблокировать выбранные карты (" + n + ")?")) {
+      var lifeField = blockForm.querySelector("[data-lifecycle-ids]");
+      if (lifeField) lifeField.value = ids.join(" ");
+      if (!window.confirm("Заблокировать выбранные карты (" + ids.length + ")?")) {
         event.preventDefault();
       }
     });
   }
+
+  document.querySelectorAll("form.summary-wallet-batch").forEach(function (form) {
+    form.addEventListener("submit", function (event) {
+      var ids = pickedIds();
+      if (!ids.length) {
+        event.preventDefault();
+        if (batchHint) batchHint.textContent = "Сначала отметьте карты в таблице.";
+        return;
+      }
+      var idField = form.querySelector("[data-wallet-ids]");
+      if (idField) idField.value = ids.join(" ");
+      var nextField = form.querySelector("[data-summary-next]");
+      if (nextField) nextField.value = summaryNextPath();
+    });
+  });
 
   var deleteDialog = document.getElementById("summary-batch-delete-dialog");
   var deleteOpen = document.getElementById("summary-batch-delete-open");
