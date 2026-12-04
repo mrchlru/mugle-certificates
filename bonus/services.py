@@ -147,6 +147,7 @@ def issue_certificate(
         expires_on=draft.expires_on,
         unwrap_pending=bool(unwrap),
         show_wallet_buttons=bool(draft.show_wallet_buttons),
+        wallet_allowed=True,
         issued_by_id=None if actor is None else actor.id,
     )
     db.add(certificate)

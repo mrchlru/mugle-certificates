@@ -230,8 +230,8 @@ class Certificate(Base):
     gift_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Тестовая карта: кнопки кошелька видны даже при выключенной глобальной настройке.
     show_wallet_buttons: Mapped[bool] = mapped_column(default=False)
-    # Доступ к Apple Wallet через WalletWallet (пилот).
-    wallet_allowed: Mapped[bool] = mapped_column(default=False)
+    # Доступ к кнопкам Apple Wallet / Wallet Passes (по умолчанию включён).
+    wallet_allowed: Mapped[bool] = mapped_column(default=True)
     require_debit_code: Mapped[bool] = mapped_column(default=False)
     # Исключение из периода блокировки списаний.
     debit_lock_exempt: Mapped[bool] = mapped_column(default=False, server_default="0")

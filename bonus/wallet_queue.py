@@ -23,32 +23,58 @@ _SLEEP_ON_ERROR_SEC = 25.0
 
 def enqueue_wallet_update(db: Session, certificate_id: int) -> None:
     """Ставит карту в очередь: выпуск pass если нет, иначе PUT обновление."""
-    if not certificate_id:
-        return
+    enqueue_wallet_updates(db, [certificate_id])
+
+
+def enqueue_wallet_updates(db: Session, certificate_ids: list[int]) -> int:
+    """Ставит несколько карт в очередь одним commit. Возвращает число затронутых."""
+    unique_ids = sorted({int(item) for item in certificate_ids if item})
+    if not unique_ids:
+        return 0
     if not app_settings_module.wallet_feature_enabled(db):
-        return
-    cert = db.get(Certificate, certificate_id)
-    if cert is None or not app_settings_module.certificate_wallet_allowed(cert):
-        return
-    job = db.scalar(select(WalletSyncJob).where(WalletSyncJob.certificate_id == certificate_id))
-    now = _utcnow()
-    if job is None:
-        db.add(
-            WalletSyncJob(
-                certificate_id=certificate_id,
-                status="pending",
-                attempts=0,
-                last_error="",
-                created_at=now,
-                updated_at=now,
+        return 0
+    allowed_ids = {
+        cert.id
+        for cert in db.scalars(
+            select(Certificate).where(
+                Certificate.id.in_(unique_ids),
+                Certificate.is_deleted.is_(False),
             )
-        )
-    else:
+        ).all()
+        if app_settings_module.certificate_wallet_allowed(cert)
+    }
+    if not allowed_ids:
+        return 0
+    existing = {
+        job.certificate_id: job
+        for job in db.scalars(
+            select(WalletSyncJob).where(WalletSyncJob.certificate_id.in_(allowed_ids))
+        ).all()
+    }
+    now = _utcnow()
+    touched = 0
+    for certificate_id in sorted(allowed_ids):
+        job = existing.get(certificate_id)
+        if job is None:
+            db.add(
+                WalletSyncJob(
+                    certificate_id=certificate_id,
+                    status="pending",
+                    attempts=0,
+                    last_error="",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            touched += 1
+            continue
         job.status = "pending"
         job.attempts = 0
         job.last_error = ""
         job.updated_at = now
+        touched += 1
     db.commit()
+    return touched
 
 
 def enqueue_wallet_updates_for_template(db: Session, template_id: int) -> int:
@@ -63,11 +89,7 @@ def enqueue_wallet_updates_for_template(db: Session, template_id: int) -> int:
             )
         )
     )
-    count = 0
-    for cert_id in cert_ids:
-        enqueue_wallet_update(db, cert_id)
-        count += 1
-    return count
+    return enqueue_wallet_updates(db, cert_ids)
 
 
 async def wallet_queue_worker() -> None:

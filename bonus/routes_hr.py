@@ -1646,12 +1646,18 @@ def wallet_access_batch(
 
     try:
         guard_csrf(request, csrf_token)
-        ids = _parse_id_list(certificate_ids)
+        ids = _parse_certificate_id_list(certificate_ids)
+        if not ids:
+            raise BonusError("Не выбрано ни одной карты")
         count = set_wallet_allowed_bulk(db, ids, allowed=allow == "1", actor=user)
     except BonusError as exc:
         flash(request, exc.message, "bad")
         return RedirectResponse("/hr", status_code=303)
-    flash(request, f"Wallet: обновлено карт {count}")
+    flash(
+        request,
+        f"Wallet: обновлено карт {count}"
+        + (" (выпуск pass в очереди)" if allow == "1" and count else ""),
+    )
     return RedirectResponse("/hr", status_code=303)
 
 
@@ -3228,14 +3234,8 @@ def _expires(raw: str):
 
 
 def _parse_id_list(raw: str) -> list[int]:
-    """Разбирает «1,2,3» в список id карт."""
-    ids: list[int] = []
-    for part in raw.replace(";", ",").replace("\n", ",").split(","):
-        cleaned = part.strip()
-        if not cleaned:
-            continue
-        ids.append(int(cleaned))
-    return ids
+    """Разбирает id через запятую, пробел или перенос — как в сводке."""
+    return _parse_certificate_id_list(raw)
 
 
 def _extend_label(days: int) -> str:

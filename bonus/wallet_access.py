@@ -49,15 +49,64 @@ def set_wallet_allowed_bulk(
     allowed: bool,
     actor: User,
 ) -> int:
-    """Массовая выдача или снятие доступа."""
-    unique = sorted({int(i) for i in certificate_ids if i})
+    """Массовая выдача/снятие: один commit флагов, выпуск pass — через очередь."""
+    unique = _unique_ids(certificate_ids)
     if not unique:
         return 0
-    rows = db.scalars(select(Certificate).where(Certificate.id.in_(unique))).all()
-    count = 0
+    rows = list(
+        db.scalars(
+            select(Certificate).where(
+                Certificate.id.in_(unique),
+                Certificate.is_deleted.is_(False),
+            )
+        ).all()
+    )
+    changed: list[Certificate] = []
     for certificate in rows:
-        if certificate.is_deleted:
+        previous = bool(getattr(certificate, "wallet_allowed", False))
+        if previous == allowed:
             continue
-        set_wallet_allowed(db, certificate, allowed=allowed, actor=actor)
-        count += 1
-    return count
+        certificate.wallet_allowed = allowed
+        changed.append(certificate)
+    if not changed:
+        return 0
+    db.commit()
+    if allowed:
+        from bonus.wallet_queue import enqueue_wallet_updates
+
+        enqueue_wallet_updates(db, [item.id for item in changed])
+    else:
+        for certificate in changed:
+            revoke_wallet_pass(db, certificate)
+    action = AuditAction.wallet_access_grant if allowed else AuditAction.wallet_access_revoke
+    preview = ", ".join(
+        (item.public_number or str(item.id)) for item in changed[:12]
+    )
+    extra = len(changed) - min(len(changed), 12)
+    detail = preview if extra <= 0 else f"{preview}, …ещё {extra}"
+    write_audit(
+        db,
+        actor=actor,
+        action=action,
+        summary=f"{'Выдан' if allowed else 'Снят'} Wallet · пакет {len(changed)}",
+        target_type="batch",
+        target_id=None,
+        detail=detail[:500],
+    )
+    return len(changed)
+
+
+def _unique_ids(certificate_ids: list[int]) -> list[int]:
+    """Уникальные положительные id."""
+    seen: set[int] = set()
+    result: list[int] = []
+    for raw in certificate_ids:
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if value <= 0 or value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+    return result
