@@ -339,8 +339,11 @@ def save_template(
     segment_id: int | None = None,
     segment2_id: int | None = None,
     hide_holder: bool = False,
+    partner_keys: list[str] | None = None,
 ) -> CardTemplate:
     """Сохраняет баннер; без логотипа на карточке будет дефолтный."""
+    from bonus.partners import dump_partner_keys
+
     cleaned = " ".join(name.split()) or Path(filename).stem or "Шаблон"
     banner_path = _store_banner_upload(filename, payload, content_type)
     logo_path = ""
@@ -356,6 +359,7 @@ def save_template(
         segment2_id=secondary,
         discount_percent=normalize_discount(discount_percent),
         hide_holder=hide_holder,
+        partner_keys=dump_partner_keys(partner_keys or []),
         is_active=True,
         is_deleted=False,
     )
@@ -414,6 +418,7 @@ def update_template(
     segment_id: int | None = None,
     segment2_id: int | None = None,
     hide_holder: bool = False,
+    partner_keys: list[str] | None = None,
     filename: str = "",
     payload: bytes | None = None,
     content_type: str = "",
@@ -422,6 +427,8 @@ def update_template(
     logo_content_type: str = "",
 ) -> CardTemplate:
     """Меняет название, цвет, сегмент(ы), скрытие владельца и при необходимости баннер/логотип."""
+    from bonus.partners import dump_partner_keys
+
     if template.is_deleted:
         raise BonusError("Удалённый шаблон нельзя менять — загрузите новый")
     cleaned = " ".join(name.split()) or template.name
@@ -431,6 +438,8 @@ def update_template(
     template.discount_percent = normalize_discount(discount_percent)
     template.color = normalize_color(color or "#00A8A8")
     template.hide_holder = hide_holder
+    if partner_keys is not None:
+        template.partner_keys = dump_partner_keys(partner_keys)
     primary, secondary = _template_segments(db, segment_id, segment2_id)
     template.segment_id = primary
     template.segment2_id = secondary

@@ -294,6 +294,72 @@ def test_weekly_accrual_second_run_same_week_is_noop() -> None:
     assert credits[0].amount in (0, 3650_00)
 
 
+def test_apply_certificate_template_keeps_matching_balance() -> None:
+    """Смена шаблона: общий сегмент сохраняет остаток, новый добавляется с нулём."""
+    from bonus.services import apply_certificate_template
+
+    db = _db()
+    hr = _person(db, "hr", Role.hr)
+    ensure_default_segments(db)
+    monthly = next(
+        item for item in list_segments(db) if item.name == "Ежемесячные бонусы"
+    )
+    lunch = next(item for item in list_segments(db) if item.name == "Ланч")
+    simple = save_template(
+        db,
+        name="Сотрудник",
+        filename="a.png",
+        payload=_tiny_png(),
+        content_type="image/png",
+        segment_id=monthly.id,
+        partner_keys=["Нижний Новгород||Сибирские Огни"],
+    )
+    combo = save_template(
+        db,
+        name="Комбо месяц+день",
+        filename="b.png",
+        payload=_tiny_png(),
+        content_type="image/png",
+        segment_id=monthly.id,
+        segment2_id=lunch.id,
+    )
+    issued = issue_certificate(
+        db,
+        IssueDraft(
+            full_name="Смена Шаблона",
+            login="",
+            password="",
+            nominal=5000_00,
+            balance=None,
+            note="",
+            expires_on=None,
+            segment_id=monthly.id,
+            template_id=simple.id,
+            color=simple.color,
+        ),
+        hr,
+        sync_external=False,
+    )
+    assert issued.certificate.template_id == simple.id
+    assert len(list_parts(db, issued.certificate.id)) == 1
+
+    apply_certificate_template(db, issued.certificate, combo, hr)
+    db.refresh(issued.certificate)
+    parts = list_parts(db, issued.certificate.id)
+    assert issued.certificate.template_id == combo.id
+    assert len(parts) == 2
+    by_segment = {part.segment_id: part for part in parts}
+    assert by_segment[monthly.id].balance == 5000_00
+    assert by_segment[lunch.id].balance == 0
+    assert issued.certificate.balance == 5000_00
+
+    by_segment[lunch.id].balance = 100_00
+    db.commit()
+    db.refresh(issued.certificate)
+    with pytest.raises(BonusError, match="осталось"):
+        apply_certificate_template(db, issued.certificate, simple, hr)
+
+
 def _tiny_png() -> bytes:
     from io import BytesIO
 

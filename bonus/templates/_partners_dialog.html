@@ -22,7 +22,8 @@
 
   <p class="partners-lead">Использовать карту можно в ресторанах-партнёрах.</p>
   <div class="partners-scroll">
-    {% for city in partner_cities|default([]) %}
+    {% set cities = card.partner_cities if card is defined and card.partner_cities is defined else partner_cities|default([]) %}
+    {% for city in cities %}
     <section class="partners-city">
       <h3>{{ city.city }}</h3>
       <div class="partners-table" role="table">

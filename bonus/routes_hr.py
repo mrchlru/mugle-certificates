@@ -101,6 +101,7 @@ from bonus.roles import (
     role_label,
 )
 from bonus.security import flash, safe_next
+from bonus.partners import parse_partner_keys, partner_cities, partner_place_key
 from bonus.services import (
     BatchLifecycleItem,
     BonusError,
@@ -108,6 +109,7 @@ from bonus.services import (
     apply_batch_block,
     apply_batch_delete,
     apply_batch_hr_adjustments,
+    apply_certificate_template,
     create_staff,
     credit_certificate,
     debit_certificate,
@@ -646,6 +648,8 @@ def design_page(request: Request, db: Session = Depends(get_db), user: User = De
         weekday_choices=WEEKDAY_CHOICES,
         colors=CARD_COLORS,
         media_on_s3=s3_enabled(),
+        partner_cities=partner_cities(),
+        parse_partner_keys=parse_partner_keys,
     )
 
 
@@ -1336,7 +1340,7 @@ def segment_unwrap_preview(
 
 
 @router.post("/hr/design/templates")
-def template_create(
+async def template_create(
     request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require(Role.admin, Role.hr, Role.hrd)),
@@ -1353,12 +1357,14 @@ def template_create(
     """Загружает баннер; логотип необязателен — иначе дефолтный."""
     try:
         guard_csrf(request, csrf_token)
-        payload = image.file.read()
+        form = await request.form()
+        partner_keys = _partner_keys_from_form(form)
+        payload = await image.read()
         logo_filename = ""
         logo_payload: bytes | None = None
         logo_content_type = ""
         if logo is not None and logo.filename:
-            logo_payload = logo.file.read()
+            logo_payload = await logo.read()
             logo_filename = logo.filename
             logo_content_type = logo.content_type or ""
         save_template(
@@ -1375,6 +1381,7 @@ def template_create(
             segment_id=segment_id or None,
             segment2_id=segment2_id or None,
             hide_holder=hide_holder == "1",
+            partner_keys=partner_keys,
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
@@ -1405,6 +1412,8 @@ async def template_update(
         guard_csrf(request, csrf_token)
         if template is None:
             raise BonusError("Шаблон не найден")
+        form = await request.form()
+        partner_keys = _partner_keys_from_form(form)
         payload: bytes | None = None
         content_type = ""
         filename = ""
@@ -1428,6 +1437,7 @@ async def template_update(
             segment_id=segment_id or None,
             segment2_id=segment2_id or None,
             hide_holder=hide_holder == "1",
+            partner_keys=partner_keys,
             filename=filename,
             payload=payload,
             content_type=content_type,
@@ -1550,6 +1560,8 @@ def certificate_page(
         wallet_allowed=bool(getattr(certificate, "wallet_allowed", False)),
         wallet_pilot_enabled=wallet_access_controls_enabled(db),
         wallet_sync_error=wallet_sync_error,
+        templates=list_templates(db, active_only=True),
+        current_template_id=certificate.template_id,
     )
 
 
@@ -1764,6 +1776,41 @@ def certificate_single_use(
         else "Разовое сгорание остатка выключено",
         "ok",
     )
+    return RedirectResponse(f"/hr/c/{certificate_id}", status_code=303)
+
+
+@router.post("/hr/c/{certificate_id}/template")
+def certificate_template_submit(
+    certificate_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin, Role.hr, Role.hrd)),
+    template_id: int = Form(0),
+    csrf_token: str = Form(""),
+):
+    """Меняет шаблон действующей карты и подгоняет части под сегменты."""
+    certificate = _certificate_or_redirect(db, request, certificate_id)
+    if certificate is None:
+        return RedirectResponse("/hr", status_code=303)
+    try:
+        guard_csrf(request, csrf_token)
+        template = resolve_template(db, template_id)
+        if template is None:
+            raise BonusError("Выберите шаблон из каталога")
+        old_id = certificate.template_id
+        apply_certificate_template(db, certificate, template, user)
+        write_audit(
+            db,
+            actor=user,
+            action=AuditAction.certificate_template,
+            summary=f"Смена шаблона у {certificate.public_number}",
+            target_type="certificate",
+            target_id=certificate.id,
+            detail=f"template_id {old_id or 0} → {template.id} ({template.name})",
+        )
+        flash(request, f"Шаблон заменён на «{template.name}»")
+    except BonusError as exc:
+        flash(request, exc.message, "bad")
     return RedirectResponse(f"/hr/c/{certificate_id}", status_code=303)
 
 
@@ -3257,6 +3304,26 @@ def _extend_label(days: int) -> str:
         months = days // 30
         return f"{months} мес."
     return f"{days} дн."
+
+
+def _partner_keys_from_form(form: object) -> list[str]:
+    """Чекбоксы партнёров из формы шаблона; только ключи из каталога."""
+    allowed = {
+        partner_place_key(city.city, place.name)
+        for city in partner_cities()
+        for place in city.places
+    }
+    getlist = getattr(form, "getlist", None)
+    raw_values = getlist("partner_key") if callable(getlist) else []
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_values:
+        key = str(raw or "").strip()
+        if not key or key not in allowed or key in seen:
+            continue
+        seen.add(key)
+        result.append(key)
+    return result
 
 
 def _discount(raw: str) -> int:

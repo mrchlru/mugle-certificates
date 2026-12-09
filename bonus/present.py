@@ -122,6 +122,7 @@ class CardView:
     parts: tuple[PartView, ...] = ()
     is_combo: bool = False
     require_debit_code: bool = False
+    partner_cities: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -1058,6 +1059,10 @@ def _card_view(
     else:
         segment_label = _segment_name(db, certificate.segment_id)
     unwrap_kind = _unwrap_kind_for_certificate(db, certificate, parts=cert_parts)
+    from bonus.partners import partner_cities_for_template
+
+    partner_keys_raw = "" if template is None else getattr(template, "partner_keys", "") or ""
+    cities = tuple(partner_cities_for_template(partner_keys_raw))
     return CardView(
         id=certificate.id,
         public_number=certificate.public_number,
@@ -1101,6 +1106,7 @@ def _card_view(
         parts=part_views,
         is_combo=len(part_views) > 1,
         require_debit_code=bool(getattr(certificate, "require_debit_code", False)),
+        partner_cities=cities,
     )
 
 

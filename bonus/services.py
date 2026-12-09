@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from bonus.models import (
     AccrualPeriod,
+    CardTemplate,
     Certificate,
     CertificatePart,
     CertificateStatus,
@@ -25,8 +26,10 @@ from bonus.parts import (
     create_parts_for_certificate,
     ensure_legacy_part,
     list_parts,
+    refresh_part_from_segment,
     spend_order,
     sync_certificate_totals,
+    template_segment_ids,
     unwrap_kind_from_segments,
 )
 from bonus.security import generate_password, hash_password
@@ -1320,6 +1323,133 @@ def set_certificate_single_use(
         db.refresh(certificate)
     else:
         db.flush()
+
+
+def apply_certificate_template(
+    db: Session,
+    certificate: Certificate,
+    template: CardTemplate,
+    actor: User,
+    *,
+    commit: bool = True,
+) -> None:
+    """Меняет шаблон действующей карты и подгоняет части под сегменты шаблона.
+
+    Совпадающие по segment_id части сохраняют баланс и номинал.
+    Новые сегменты добавляются с нулём. Части, которых нет в новом шаблоне,
+    удаляются только при нулевом остатке — иначе отказ.
+    """
+    if certificate.is_deleted:
+        raise BonusError("Сертификат удалён")
+    if template.is_deleted:
+        raise BonusError("Шаблон удалён из каталога")
+    if not template.is_active:
+        raise BonusError("Шаблон отключён — включите его или выберите другой")
+    if certificate.template_id == template.id:
+        raise BonusError("У карты уже этот шаблон")
+
+    old_name = ""
+    if certificate.template_id is not None:
+        old_template = db.get(CardTemplate, certificate.template_id)
+        if old_template is not None:
+            old_name = (old_template.name or "").strip()
+    new_name = (template.name or "").strip() or f"#{template.id}"
+
+    ensure_legacy_part(db, certificate)
+    existing = list_parts(db, certificate.id)
+    target_ids = template_segment_ids(template.segment_id, template.segment2_id)
+    if not target_ids:
+        raise BonusError("У шаблона нет сегментов — сначала привяжите сегмент в оформлении")
+
+    by_segment = {part.segment_id: part for part in existing}
+    removable: list[CertificatePart] = []
+    for part in existing:
+        if part.segment_id in target_ids:
+            continue
+        if part.balance > 0:
+            label = (part.segment_name or "").strip() or f"сегмент {part.segment_id}"
+            raise BonusError(
+                f"Нельзя убрать «{label}»: на части осталось {format_money(part.balance)}. "
+                "Сначала спишите или перенесите остаток."
+            )
+        removable.append(part)
+
+    if removable:
+        _detach_part_transactions(db, [part.id for part in removable])
+        for part in removable:
+            db.delete(part)
+        db.flush()
+
+    for index, segment_id in enumerate(target_ids, start=1):
+        segment = db.get(Segment, segment_id)
+        if segment is None or segment.is_deleted:
+            raise BonusError(f"Сегмент шаблона #{segment_id} недоступен")
+        part = by_segment.get(segment_id)
+        if part is not None and part not in removable:
+            refresh_part_from_segment(part, segment, index)
+            continue
+        db.add(
+            CertificatePart(
+                certificate_id=certificate.id,
+                segment_id=segment.id,
+                sort_order=index,
+                segment_name=(segment.name or "").strip()[:120],
+                accrual_period=segment.accrual_period or AccrualPeriod.none,
+                use_days=(segment.use_days or "1234567")[:16],
+                accrual_days=(segment.accrual_days or "12345")[:16],
+                nominal=0,
+                balance=0,
+            )
+        )
+    db.flush()
+
+    parts = list_parts(db, certificate.id)
+    primary = parts[0] if parts else None
+    sync_certificate_totals(db, certificate.id)
+    db.flush()
+    db.refresh(certificate)
+
+    certificate.template_id = template.id
+    certificate.color = template.color or certificate.color or "#00A8A8"
+    certificate.discount_percent = normalize_discount(template.discount_percent)
+    certificate.segment_id = None if primary is None else primary.segment_id
+    if primary is not None:
+        certificate.use_days = (primary.use_days or "1234567")[:16]
+        certificate.accrual_days = (primary.accrual_days or "12345")[:16]
+    if len(parts) > 1:
+        certificate.single_use = False
+    unwrap = unwrap_kind_from_segments(db, [part.segment_id for part in parts])
+    certificate.unwrap_pending = bool(unwrap) and certificate.gift_opened_at is None
+
+    from_label = old_name or "без шаблона"
+    _add_transaction(
+        db,
+        certificate_id=certificate.id,
+        actor_id=actor.id,
+        tx_type=TxType.migrate,
+        amount=0,
+        balance_after=certificate.balance,
+        comment=f"Смена шаблона: {from_label} → {new_name}"[:300],
+    )
+    if commit:
+        db.commit()
+        db.refresh(certificate)
+        _sync_usage(db, certificate)
+        _maybe_enqueue_wallet(db, certificate)
+    else:
+        db.flush()
+        db.refresh(certificate)
+
+
+def _detach_part_transactions(db: Session, part_ids: list[int]) -> None:
+    """Отвязывает историю от удаляемых частей карты."""
+    if not part_ids:
+        return
+    db.execute(
+        update(Transaction)
+        .where(Transaction.part_id.in_(part_ids))
+        .values(part_id=None)
+    )
 
 
 def update_certificate_profile(

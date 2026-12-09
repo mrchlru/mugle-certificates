@@ -44,6 +44,7 @@ class AuditAction(str, enum.Enum):
     certificate_debit = "certificate_debit"
     certificate_block = "certificate_block"
     certificate_unblock = "certificate_unblock"
+    certificate_template = "certificate_template"
     certificate_expiry = "certificate_expiry"
     certificate_accrual_nominal = "certificate_accrual_nominal"
     batch_hr_adjustments = "batch_hr_adjustments"
@@ -180,6 +181,8 @@ class CardTemplate(Base):
     discount_percent: Mapped[int] = mapped_column(Integer, default=0)
     # Не показывать ФИО и тип (название шаблона) на лицевой стороне карты.
     hide_holder: Mapped[bool] = mapped_column(default=False)
+    # JSON-список ключей «город||название»; пусто = все партнёры из каталога.
+    partner_keys: Mapped[str] = mapped_column(Text, default="")
     is_active: Mapped[bool] = mapped_column(default=True)
     # Мягкое удаление: не для новых карт; выпущенные сохраняют визуал по template_id.
     is_deleted: Mapped[bool] = mapped_column(default=False)

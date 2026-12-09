@@ -1779,6 +1779,51 @@ body.partners-dialog-open {
   align-self: flex-start;
 }
 
+.partner-picker {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #fafafa;
+}
+
+.partner-picker > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.partner-picker[open] > summary {
+  margin-bottom: 8px;
+}
+
+.partner-picker-city {
+  margin: 10px 0 0;
+}
+
+.partner-picker-city-name {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #666;
+}
+
+.partner-picker-place {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 8px;
+  align-items: start;
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.partner-picker-place input {
+  margin-top: 2px;
+}
+
 .check-list {
   display: flex;
   flex-direction: column;

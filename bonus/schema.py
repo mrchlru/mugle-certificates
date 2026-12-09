@@ -110,6 +110,10 @@ def ensure_schema(engine: Engine) -> None:
             statements.append(
                 "ALTER TABLE card_templates ADD COLUMN hide_holder BOOLEAN DEFAULT FALSE"
             )
+        if "partner_keys" not in columns:
+            statements.append(
+                "ALTER TABLE card_templates ADD COLUMN partner_keys TEXT DEFAULT ''"
+            )
     if "certificate_parts" not in tables:
         statements.append(
             """

@@ -175,3 +175,23 @@ def unwrap_kind_from_segments(db: Session, segment_ids: list[int | None]) -> str
         if getattr(segment, "birthday_unwrap", False):
             return "birthday"
     return ""
+
+
+def template_segment_ids(segment_id: int | None, segment2_id: int | None) -> list[int]:
+    """Упорядоченный список сегментов шаблона без дублей."""
+    result: list[int] = []
+    for raw in (segment_id, segment2_id):
+        if raw is None or raw <= 0 or raw in result:
+            continue
+        result.append(raw)
+    return result
+
+
+def refresh_part_from_segment(part: CertificatePart, segment: Segment, sort_order: int) -> None:
+    """Подтягивает имя и правила сегмента в существующую часть, остаток не трогает."""
+    part.segment_id = segment.id
+    part.sort_order = sort_order
+    part.segment_name = (segment.name or "").strip()[:120]
+    part.accrual_period = segment.accrual_period or AccrualPeriod.none
+    part.use_days = (segment.use_days or "1234567")[:16]
+    part.accrual_days = (segment.accrual_days or "12345")[:16]

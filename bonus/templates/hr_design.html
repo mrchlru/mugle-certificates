@@ -172,6 +172,9 @@
           <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
           <span class="switch-copy">Скрыть ФИО и тип на карточке</span>
         </label>
+        {% with selected_partner_keys=[] %}
+          {% include "_partner_picker.html" %}
+        {% endwith %}
         <label class="field">Баннер
           <span class="file-pick">
             <input type="file" name="image" accept="image/jpeg,image/png,image/webp" required data-file-pick>
@@ -240,6 +243,9 @@
                 <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
                 <span class="switch-copy">Скрыть ФИО и тип на карточке</span>
               </label>
+              {% with selected_partner_keys=parse_partner_keys(item.partner_keys) %}
+                {% include "_partner_picker.html" %}
+              {% endwith %}
               <label class="field">Заменить баннер
                 <span class="file-pick">
                   <input type="file" name="image" accept="image/jpeg,image/png,image/webp" data-file-pick>
@@ -264,6 +270,10 @@
                 {% endif %}
                 {% if item.hide_holder %}
                 <span class="muted design-meta">без ФИО</span>
+                {% endif %}
+                {% set partner_count = parse_partner_keys(item.partner_keys)|length %}
+                {% if partner_count %}
+                <span class="muted design-meta">{{ partner_count }} рестор.</span>
                 {% endif %}
                 {% if item.segment_id %}
                 {% for segment in segments if segment.id == item.segment_id %}
