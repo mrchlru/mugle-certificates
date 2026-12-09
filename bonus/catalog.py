@@ -453,6 +453,7 @@ def update_template(
         stored_logo = _store_logo_upload(logo_filename, logo_payload, logo_content_type)
         old_logo = template.logo_path or ""
         template.logo_path = stored_logo
+    _sync_certificates_to_template_look(db, template)
     db.commit()
     db.refresh(template)
     if old_banner and old_banner != template.image_path:
@@ -460,6 +461,24 @@ def update_template(
     if old_logo and old_logo != template.logo_path:
         delete_template_object(old_logo)
     return template
+
+
+def _sync_certificates_to_template_look(db: Session, template: CardTemplate) -> None:
+    """Подтягивает цвет и % скидки шаблона на уже выпущенные карты."""
+    from bonus.models import Certificate
+    from sqlalchemy import update
+
+    db.execute(
+        update(Certificate)
+        .where(
+            Certificate.template_id == template.id,
+            Certificate.is_deleted.is_(False),
+        )
+        .values(
+            color=template.color or "#00A8A8",
+            discount_percent=int(template.discount_percent or 0),
+        )
+    )
 
 
 def _optional_segment_id(db: Session, segment_id: int | None) -> int | None:

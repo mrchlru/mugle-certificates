@@ -326,6 +326,50 @@ def test_issue_with_segment_color_and_template() -> None:
     assert template.logo_path.startswith("logo-") or "logo-" in Path(template.logo_path).name
 
 
+def test_update_template_syncs_certificate_color() -> None:
+    """Смена цвета в шаблоне обновляет certificate.color у выпущенных карт."""
+    db = _db()
+    ensure_default_segments(db)
+    hr = _person(db, "hr", Role.hr)
+    segment = create_segment(db, "Цвет бартер", AccrualPeriod.none)
+    template = save_template(
+        db,
+        name="Цветной",
+        filename="banner.png",
+        payload=_tiny_png(),
+        content_type="image/png",
+        color="#00A8A8",
+        segment_id=segment.id,
+    )
+    issued = issue_certificate(
+        db,
+        IssueDraft(
+            full_name="Цвет Тест",
+            login="",
+            password="",
+            nominal=100_000,
+            balance=None,
+            note="",
+            expires_on=None,
+            segment_id=segment.id,
+            template_id=template.id,
+            color=template.color,
+        ),
+        hr,
+        sync_external=False,
+    )
+    assert issued.certificate.color == "#00A8A8"
+    update_template(
+        db,
+        template,
+        name=template.name,
+        color="#B91C1C",
+        segment_id=segment.id,
+    )
+    db.refresh(issued.certificate)
+    assert issued.certificate.color == "#B91C1C"
+
+
 def test_soft_delete_keeps_issued_card_links() -> None:
     """Удаление из каталога не ломает выпущенные карты: настройки и визуал по FK."""
     db = _db()

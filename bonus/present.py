@@ -1082,8 +1082,16 @@ def _card_view(
         ledger_sheet=certificate.ledger_sheet or "",
         status=certificate.status,
         can_spend=_can_spend(certificate, display_balance) and spend_ok,
-        color=certificate.color or "#00A8A8",
-        discount_percent=certificate.discount_percent or 0,
+        color=(
+            (template.color if template is not None and (template.color or "").strip() else "")
+            or certificate.color
+            or "#00A8A8"
+        ),
+        discount_percent=(
+            int(template.discount_percent)
+            if template is not None and template.discount_percent
+            else (certificate.discount_percent or 0)
+        ),
         single_use=bool(certificate.single_use),
         segment_name=segment_label,
         hide_holder=hide_holder,

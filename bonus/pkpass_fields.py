@@ -206,9 +206,15 @@ def apply_walletwallet_pass_colors(
     if not allow_pro_color:
         body.pop("color", None)
     hex_src = (body.get("color") or card_color or "").strip()
+    if allow_pro_color and hex_src.startswith("#") and len(hex_src) >= 7:
+        body["color"] = hex_src[:7].upper()
+        hex_src = body["color"]
     preset = walletwallet_preset_for_hex(hex_src)
     if preset:
         body["colorPreset"] = preset
+    elif body.get("color"):
+        # Свой hex важнее дефолтного green — иначе pass снова бирюзовый.
+        body.pop("colorPreset", None)
     elif not body.get("colorPreset"):
         body["colorPreset"] = "green"
 

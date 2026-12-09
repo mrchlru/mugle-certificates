@@ -173,7 +173,9 @@ def _build_pass_json(
     template = getattr(certificate, "template", None)
     description = (settings.apple_pass_description or "Бонусная карта").strip() or "Бонусная карта"
     org = pkpass_organization_name(settings)
-    color = _normalize_hex(certificate.color or getattr(template, "color", None) or "#00A8A8")
+    from bonus.wallet_context import resolve_card_face_color
+
+    color = _normalize_hex(resolve_card_face_color(certificate, template))
     rgb = _hex_to_rgb(color)
     rubles = max(0, int(certificate.balance)) // 100
     short = (certificate.short_code or "").replace("-", "").replace(" ", "")
@@ -261,7 +263,9 @@ def _pass_images(certificate: Certificate, *, base_url: str) -> dict[str, bytes]
     custom_logo = template_logo_is_custom(template)
     logo_path = (getattr(template, "logo_path", None) or "") if custom_logo else ""
     strip_path = (getattr(template, "image_path", None) or "") if template else ""
-    fill = _normalize_hex(certificate.color or getattr(template, "color", None) or "#00A8A8")
+    from bonus.wallet_context import resolve_card_face_color
+
+    fill = _normalize_hex(resolve_card_face_color(certificate, template))
     logo_raw = _resolve_apple_logo_raw(
         logo_path=logo_path,
         custom_logo=custom_logo,

@@ -22,14 +22,23 @@ class WalletCardContext:
     discount_percent: int
 
 
+def resolve_card_face_color(
+    certificate: Certificate,
+    template: CardTemplate | None = None,
+) -> str:
+    """Цвет карты: шаблон (оформление) важнее устаревшего certificate.color."""
+    if template is not None:
+        raw = (template.color or "").strip()
+        if raw:
+            return raw[:32]
+    raw = (getattr(certificate, "color", None) or "").strip()
+    return raw[:32] if raw else "#00A8A8"
+
+
 def resolve_wallet_card_context(db: Session, certificate: Certificate) -> WalletCardContext:
     """Цвет, баннер и логотип карты (шаблон → поля certificate → дефолт)."""
     template = _resolve_template(db, certificate)
-    color = (getattr(certificate, "color", None) or "").strip()
-    if not color and template is not None:
-        color = (template.color or "").strip()
-    if not color:
-        color = "#00A8A8"
+    color = resolve_card_face_color(certificate, template)
     strip_source = ""
     logo_source = ""
     logo_custom = False
