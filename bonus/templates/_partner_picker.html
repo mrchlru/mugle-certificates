@@ -1,19 +1,26 @@
 {% set selected_keys = selected_partner_keys|default([]) %}
-<details class="partner-picker" {% if selected_keys %}open{% endif %}>
-  <summary>Рестораны для посещения</summary>
-  <p class="muted design-hint">Пустой выбор = все партнёры из каталога. Отметьте точки, которые показывать по кнопке под картой.</p>
-  {% for city in partner_cities|default([]) %}
-  <div class="partner-picker-city">
-    <p class="partner-picker-city-name">{{ city.city }}</p>
-    {% for place in city.places %}
-    {% set key = city.city ~ '||' ~ place.name %}
-    <label class="partner-picker-place">
-      <input type="checkbox" name="partner_key" value="{{ key }}" {% if key in selected_keys %}checked{% endif %}>
-      <span>{{ place.name }}</span>
-    </label>
+<details class="partner-picker">
+  <summary>
+    Рестораны для посещения
+    <span class="partner-picker-meta">
+      {% if selected_keys %}{{ selected_keys|length }} выбр.{% else %}все из каталога{% endif %}
+    </span>
+  </summary>
+  <div class="partner-picker-body">
+    <p class="muted design-hint">Пустой выбор = все партнёры из каталога. Отметьте точки, которые показывать по кнопке под картой.</p>
+    {% for city in partner_cities|default([]) %}
+    <div class="partner-picker-city">
+      <p class="partner-picker-city-name">{{ city.city }}</p>
+      {% for place in city.places %}
+      {% set key = city.city ~ '||' ~ place.name %}
+      <label class="partner-picker-place">
+        <input type="checkbox" name="partner_key" value="{{ key }}" {% if key in selected_keys %}checked{% endif %}>
+        <span>{{ place.name }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="muted">Каталог партнёров пуст.</p>
     {% endfor %}
   </div>
-  {% else %}
-  <p class="muted">Каталог партнёров пуст.</p>
-  {% endfor %}
 </details>

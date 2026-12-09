@@ -131,7 +131,7 @@
         <h2>Шаблоны</h2>
       </header>
 
-      <form method="post" action="/hr/design/templates" enctype="multipart/form-data" class="design-create">
+      <form id="templates-new" method="post" action="/hr/design/templates" enctype="multipart/form-data" class="design-create">
         <input type="hidden" name="csrf_token" value="{{ csrf }}">
         <div class="design-form-row">
           <label class="field">Название
@@ -192,9 +192,9 @@
         <button class="btn" type="submit">Загрузить шаблон</button>
       </form>
 
-      <ul class="design-list">
+      <ul id="templates-list" class="design-list">
         {% for item in templates %}
-        <li class="design-card design-card-template {% if not item.is_active %}is-off{% endif %}">
+        <li id="template-{{ item.id }}" class="design-card design-card-template {% if not item.is_active %}is-off{% endif %}">
           <div class="design-thumb-stack">
             <div class="design-thumb">
               <img src="{{ media_url(item.image_path) }}" alt="{{ item.name }}" width="160" height="96" loading="lazy" decoding="async">
@@ -364,6 +364,32 @@
   if (window.TeamsBonusColorPicker) {
     window.TeamsBonusColorPicker.initAll();
   }
+
+  var scrollKey = "hr-design-scroll";
+  try {
+    var savedScroll = sessionStorage.getItem(scrollKey);
+    if (savedScroll !== null) {
+      sessionStorage.removeItem(scrollKey);
+      var y = parseInt(savedScroll, 10);
+      if (!isNaN(y)) {
+        // Точная позиция клика важнее якоря в URL.
+        if (location.hash) {
+          history.replaceState(null, "", location.pathname + location.search);
+        }
+        var restore = function () { window.scrollTo(0, y); };
+        restore();
+        requestAnimationFrame(restore);
+        window.addEventListener("load", restore, { once: true });
+      }
+    }
+  } catch (err) {}
+  document.querySelectorAll(".design-page form").forEach(function (form) {
+    form.addEventListener("submit", function () {
+      try {
+        sessionStorage.setItem(scrollKey, String(window.scrollY || window.pageYOffset || 0));
+      } catch (err) {}
+    });
+  });
 })();
 </script>
 {% endblock %}

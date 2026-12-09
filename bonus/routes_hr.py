@@ -1385,9 +1385,10 @@ async def template_create(
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
+        return RedirectResponse("/hr/design#templates-new", status_code=303)
     else:
         flash(request, "Шаблон загружен")
-    return RedirectResponse("/hr/design", status_code=303)
+    return RedirectResponse("/hr/design#templates-list", status_code=303)
 
 
 @router.post("/hr/design/templates/{template_id}")
@@ -1452,7 +1453,7 @@ async def template_update(
         flash(request, exc.message, "bad")
     else:
         flash(request, "Шаблон сохранён")
-    return RedirectResponse("/hr/design", status_code=303)
+    return RedirectResponse(f"/hr/design#template-{template_id}", status_code=303)
 
 
 @router.post("/hr/design/templates/{template_id}/active")
@@ -1475,7 +1476,7 @@ def template_active(
         flash(request, exc.message, "bad")
     else:
         flash(request, "Шаблон обновлён")
-    return RedirectResponse("/hr/design", status_code=303)
+    return RedirectResponse(f"/hr/design#template-{template_id}", status_code=303)
 
 
 @router.post("/hr/design/templates/{template_id}/delete")
@@ -1509,7 +1510,7 @@ def template_delete(
             request,
             f"Шаблон «{name}» убран из каталога. Ранее выпущенные карты сохраняют визуал.",
         )
-    return RedirectResponse("/hr/design", status_code=303)
+    return RedirectResponse("/hr/design#templates-list", status_code=303)
 
 
 @router.get("/hr/c/{certificate_id}")
