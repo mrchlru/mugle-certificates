@@ -2118,8 +2118,11 @@ def ledger_page(
 
     tx_key = normalize_ledger_tx_filter(tx)
     ledger_return = "/hr/ledger"
+    export_query = ""
     if (q or "").strip() or tx_key != "all":
-        ledger_return = f"/hr/ledger?{urlencode({'q': q, 'tx': tx_key})}"
+        params = {"q": q, "tx": tx_key}
+        ledger_return = f"/hr/ledger?{urlencode(params)}"
+        export_query = urlencode(params)
     return render(
         request,
         "hr_ledger.html",
@@ -2129,6 +2132,34 @@ def ledger_page(
         tx_filter=tx_key,
         tx_options=ledger_tx_choices(),
         ledger_return=ledger_return,
+        export_query=export_query,
+    )
+
+
+@router.get("/hr/ledger/export.xlsx")
+def ledger_export(
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin, Role.hr, Role.hrd)),
+    q: str = "",
+    tx: str = "all",
+):
+    """Выгрузка журнала операций в Excel."""
+    from bonus.journal_export import build_ledger_workbook, ledger_export_filename
+
+    tx_key = normalize_ledger_tx_filter(tx)
+    payload = build_ledger_workbook(db, query=q, tx_filter=tx_key)
+    write_audit(
+        db,
+        actor=user,
+        action=AuditAction.link_export,
+        summary=f"Выгрузка журнала: фильтр «{tx_key}»",
+        target_type="ledger_export",
+        detail=(q or "").strip()[:400],
+    )
+    return Response(
+        content=payload,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{ledger_export_filename()}"'},
     )
 
 
@@ -3165,7 +3196,12 @@ def audit_page(
     action: str = "all",
 ):
     """Журнал действий сотрудников для admin и HRD."""
+    from urllib.parse import urlencode
+
     action_key = normalize_audit_action_filter(action)
+    export_query = ""
+    if (q or "").strip() or action_key != "all":
+        export_query = urlencode({"q": q, "action": action_key})
     return render(
         request,
         "hr_audit.html",
@@ -3174,6 +3210,34 @@ def audit_page(
         query=q,
         action_filter=action_key,
         action_options=audit_action_choices(),
+        export_query=export_query,
+    )
+
+
+@router.get("/hr/audit/export.xlsx")
+def audit_export(
+    db: Session = Depends(get_db),
+    user: User = Depends(require(*AUDIT_ROLES)),
+    q: str = "",
+    action: str = "all",
+):
+    """Выгрузка раздела «Контроль» в Excel."""
+    from bonus.journal_export import audit_export_filename, build_audit_workbook
+
+    action_key = normalize_audit_action_filter(action)
+    payload = build_audit_workbook(db, query=q, action_filter=action_key)
+    write_audit(
+        db,
+        actor=user,
+        action=AuditAction.link_export,
+        summary=f"Выгрузка контроля: фильтр «{action_key}»",
+        target_type="audit_export",
+        detail=(q or "").strip()[:400],
+    )
+    return Response(
+        content=payload,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{audit_export_filename()}"'},
     )
 
 

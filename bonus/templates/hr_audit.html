@@ -14,6 +14,7 @@
       {% endfor %}
     </select>
     <button class="btn" type="submit">Найти</button>
+    <a class="btn soft" href="/hr/audit/export.xlsx{% if export_query %}?{{ export_query }}{% endif %}">Скачать Excel</a>
   </form>
   {% if query or action_filter != 'all' %}
   <p class="muted">Показано до {{ rows|length }} записей{% if query %} · поиск «{{ query }}»{% endif %}</p>
