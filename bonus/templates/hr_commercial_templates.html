@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Коммерческие шаблоны{% endblock %}
+{% block content %}
+<section class="design-page">
+  <header class="design-intro">
+    <h1>Коммерческие шаблоны</h1>
+    <p class="muted">Шаблоны продажи подарочных сертификатов на кассе. ООО берётся из точки продаж (ресторан → юрлицо).</p>
+  </header>
+
+  <section class="design-panel" id="points" style="margin-bottom: 24px;">
+    <header class="design-panel-head"><h2>Точки продаж: ресторан → ООО</h2></header>
+    <p class="muted design-hint">Имена ресторанов должны совпадать с heartbeat касс iiko. Без ООО продажа на точке будет отклонена.</p>
+    <form method="post" action="/hr/commercial-points/save" class="design-create stack" style="margin-bottom:16px">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label>Ресторан <input name="name" required placeholder="Как в iiko Front"></label>
+      <label>ООО / юрлицо <input name="company" required placeholder="ООО …"></label>
+      <button class="btn" type="submit">Сохранить точку</button>
+    </form>
+    {% if sales_points %}
+    <table class="data-table">
+      <thead><tr><th>Ресторан</th><th>ООО</th></tr></thead>
+      <tbody>
+        {% for point in sales_points %}
+        <tr>
+          <td>{{ point.name }}</td>
+          <td>{% if point.company %}{{ point.company }}{% else %}<span class="bad">не задано</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">Пока нет точек. Они появятся из heartbeat касс или добавьте вручную.</p>
+    {% endif %}
+  </section>
+
+  <section class="design-panel">
+    <header class="design-panel-head">
+      <h2>{% if edit_row %}Править шаблон{% else %}Новый шаблон{% endif %}</h2>
+    </header>
+    <form method="post" action="/hr/commercial-templates/save" class="design-create stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="template_id" value="{{ edit_row.id if edit_row else 0 }}">
+      <label>Название <input name="name" required value="{{ edit_row.name if edit_row else '' }}"></label>
+      <label class="check">
+        <input type="checkbox" name="is_active" value="1" {% if not edit_row or edit_row.is_active %}checked{% endif %}>
+        Активен
+      </label>
+      <label>Визуал (баннер из Оформления)
+        <select name="card_template_id">
+          <option value="0">— без баннера —</option>
+          {% for card in card_templates %}
+          <option value="{{ card.id }}" {% if edit_row and edit_row.card_template_id == card.id %}selected{% endif %}>{{ card.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Номинал по умолчанию, ₽
+        <input name="default_nominal_rub" value="{{ (edit_row.default_nominal_minor / 100)|int if edit_row else 5000 }}">
+      </label>
+      <label>Мин. номинал, ₽
+        <input name="min_nominal_rub" value="{{ (edit_row.min_nominal_minor / 100)|int if edit_row else 1 }}">
+      </label>
+      <label>Макс. номинал, ₽
+        <input name="max_nominal_rub" value="{{ (edit_row.max_nominal_minor / 100)|int if edit_row else 100000 }}">
+      </label>
+      <label>Служебная позиция в iiko
+        <input name="service_product_name" value="{{ edit_row.service_product_name if edit_row else 'Подарочный сертификат Teams Bonus' }}">
+      </label>
+      <fieldset>
+        <legend>Рестораны, где продаётся</legend>
+        {% if sales_points %}
+          {% for point in sales_points %}
+          <label class="check">
+            <input type="checkbox" name="restaurants" value="{{ point.name }}"
+              {% if edit_row and point.name in edit_row.allowed_restaurants %}checked{% endif %}>
+            {{ point.name }}
+          </label>
+          {% endfor %}
+        {% else %}
+        <p class="muted">Сначала добавьте точки продаж выше.</p>
+        {% endif %}
+      </fieldset>
+      <button class="btn" type="submit">Сохранить шаблон</button>
+      {% if edit_row %}
+      <a class="btn soft" href="/hr/commercial-templates">Отмена</a>
+      {% endif %}
+    </form>
+  </section>
+
+  <section class="design-panel" style="margin-top: 24px;">
+    <header class="design-panel-head"><h2>Список шаблонов</h2></header>
+    {% if templates %}
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Название</th>
+          <th>Номинал</th>
+          <th>Рестораны</th>
+          <th>Статус</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in templates %}
+        <tr>
+          <td>{{ item.name }}</td>
+          <td>
+            {% if item.default_nominal_minor %}{{ (item.default_nominal_minor / 100)|int }} ₽{% else %}—{% endif %}
+            <span class="muted">({{ (item.min_nominal_minor / 100)|int }}–{{ (item.max_nominal_minor / 100)|int }})</span>
+          </td>
+          <td>{{ item.allowed_restaurants|join(', ') }}</td>
+          <td>{% if item.is_active %}активен{% else %}выкл{% endif %}</td>
+          <td>
+            <a class="text-link" href="/hr/commercial-templates?edit={{ item.id }}">Править</a>
+            <form method="post" action="/hr/commercial-templates/{{ item.id }}/active" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf }}">
+              <input type="hidden" name="active" value="{% if item.is_active %}0{% else %}1{% endif %}">
+              <button class="text-link" type="submit">{% if item.is_active %}Выключить{% else %}Включить{% endif %}</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">Шаблонов пока нет.</p>
+    {% endif %}
+  </section>
+</section>
+{% endblock %}

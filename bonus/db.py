@@ -10,6 +10,9 @@ from sqlalchemy.pool import StaticPool
 from bonus.models import Base
 from bonus.schema import ensure_schema
 
+# Регистрирует таблицы коммерческих сертификатов на Base.metadata.
+import bonus.commercial_models  # noqa: F401
+
 engine: Engine | None = None
 SessionLocal: sessionmaker[Session] | None = None
 

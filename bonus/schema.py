@@ -271,6 +271,34 @@ def ensure_schema(engine: Engine) -> None:
             statements.append(
                 "ALTER TABLE app_settings ADD COLUMN debit_lock_segment_ids VARCHAR(500) DEFAULT ''"
             )
+        if "commercial_pos_sale_enabled" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN commercial_pos_sale_enabled BOOLEAN DEFAULT FALSE"
+            )
+        if "commercial_redemption_enabled" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN commercial_redemption_enabled BOOLEAN DEFAULT FALSE"
+            )
+        if "commercial_partial_redemption_enabled" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN commercial_partial_redemption_enabled BOOLEAN DEFAULT FALSE"
+            )
+        if "commercial_online_sale_enabled" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN commercial_online_sale_enabled BOOLEAN DEFAULT FALSE"
+            )
+        if "commercial_refund_enabled" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN commercial_refund_enabled BOOLEAN DEFAULT FALSE"
+            )
+        if "commercial_fiscal_link_strategy" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN commercial_fiscal_link_strategy VARCHAR(64) DEFAULT 'unset'"
+            )
+        if "commercial_posting_strategy" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN commercial_posting_strategy VARCHAR(64) DEFAULT 'unset'"
+            )
     if "wallet_passes" not in tables:
         statements.append(
             """
@@ -388,10 +416,63 @@ def ensure_schema(engine: Engine) -> None:
             CREATE TABLE iiko_expected_restaurants (
                 id INTEGER PRIMARY KEY,
                 name VARCHAR(200) NOT NULL UNIQUE,
+                company VARCHAR(200) DEFAULT '',
                 created_at TIMESTAMP
             )
             """
         )
+    else:
+        expected_cols = {
+            column["name"] for column in inspector.get_columns("iiko_expected_restaurants")
+        }
+        if "company" not in expected_cols:
+            statements.append(
+                "ALTER TABLE iiko_expected_restaurants ADD COLUMN company VARCHAR(200) DEFAULT ''"
+            )
+    if "commercial_templates" not in tables:
+        statements.append(
+            """
+            CREATE TABLE commercial_templates (
+                id INTEGER PRIMARY KEY,
+                name VARCHAR(120) NOT NULL,
+                is_active BOOLEAN DEFAULT TRUE,
+                card_template_id INTEGER,
+                default_nominal_minor INTEGER DEFAULT 0,
+                min_nominal_minor INTEGER DEFAULT 100,
+                max_nominal_minor INTEGER DEFAULT 10000000,
+                service_product_name VARCHAR(200) DEFAULT 'Подарочный сертификат Teams Bonus',
+                allowed_restaurants_json TEXT DEFAULT '[]',
+                created_at TIMESTAMP,
+                updated_at TIMESTAMP
+            )
+            """
+        )
+    if "commercial_sales" in tables:
+        sale_cols = {column["name"] for column in inspector.get_columns("commercial_sales")}
+        if "template_id" not in sale_cols:
+            statements.append("ALTER TABLE commercial_sales ADD COLUMN template_id INTEGER")
+        if "restaurant" not in sale_cols:
+            statements.append(
+                "ALTER TABLE commercial_sales ADD COLUMN restaurant VARCHAR(200) DEFAULT ''"
+            )
+        if "company" not in sale_cols:
+            statements.append(
+                "ALTER TABLE commercial_sales ADD COLUMN company VARCHAR(200) DEFAULT ''"
+            )
+        if "holder_first_name" not in sale_cols:
+            statements.append(
+                "ALTER TABLE commercial_sales ADD COLUMN holder_first_name VARCHAR(100) DEFAULT ''"
+            )
+        if "holder_last_name" not in sale_cols:
+            statements.append(
+                "ALTER TABLE commercial_sales ADD COLUMN holder_last_name VARCHAR(100) DEFAULT ''"
+            )
+        if "holder_phone" not in sale_cols:
+            statements.append(
+                "ALTER TABLE commercial_sales ADD COLUMN holder_phone VARCHAR(40) DEFAULT ''"
+            )
+        if "holder_birth_date" not in sale_cols:
+            statements.append("ALTER TABLE commercial_sales ADD COLUMN holder_birth_date DATE")
     if "sheets_sync_jobs" in tables:
         job_cols = {column["name"] for column in inspector.get_columns("sheets_sync_jobs")}
         if "job_kind" not in job_cols:

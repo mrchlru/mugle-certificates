@@ -20,6 +20,8 @@ from bonus.db import configure_database, open_session
 from bonus.http import PACKAGE_DIR, Redirect
 from bonus.routes_auth import router as auth_router
 from bonus.routes_card import router as card_router
+from bonus.routes_commercial import router as commercial_router
+from bonus.routes_commercial_hr import router as commercial_hr_router
 from bonus.routes_desk import router as desk_router
 from bonus.routes_hr import router as hr_router
 from bonus.routes_iiko import router as iiko_router
@@ -77,6 +79,8 @@ def create_app() -> FastAPI:
     app.include_router(hr_router)
     app.include_router(kassy_router)
     app.include_router(iiko_router)
+    app.include_router(commercial_router)
+    app.include_router(commercial_hr_router)
     app.include_router(spasibo_router)
     app.include_router(passkit_router)
     app.add_exception_handler(Redirect, _redirect)

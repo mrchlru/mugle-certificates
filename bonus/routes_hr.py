@@ -730,6 +730,54 @@ def settings_wallet_buttons(
     return RedirectResponse("/hr/settings", status_code=303)
 
 
+@router.post("/hr/settings/commercial")
+def settings_commercial(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin)),
+    pos_sale: str = Form("0"),
+    redemption: str = Form("0"),
+    partial_redemption: str = Form("0"),
+    online_sale: str = Form("0"),
+    refund: str = Form("0"),
+    fiscal_link_strategy: str = Form("unset"),
+    posting_strategy: str = Form("unset"),
+    csrf_token: str = Form(""),
+):
+    """Capability flags коммерческих сертификатов (стенд / пилот)."""
+    from bonus.commercial_flags import set_commercial_capabilities
+
+    try:
+        guard_csrf(request, csrf_token)
+        set_commercial_capabilities(
+            db,
+            pos_sale=pos_sale == "1",
+            redemption=redemption == "1",
+            partial_redemption=partial_redemption == "1",
+            online_sale=online_sale == "1",
+            refund=refund == "1",
+            fiscal_link_strategy=fiscal_link_strategy,
+            posting_strategy=posting_strategy,
+        )
+        write_audit(
+            db,
+            actor=user,
+            action=AuditAction.link_export,
+            summary="Настройки коммерческих сертификатов",
+            target_type="commercial_flags",
+            detail=(
+                f"pos={pos_sale == '1'} redeem={redemption == '1'} "
+                f"partial={partial_redemption == '1'} online={online_sale == '1'} "
+                f"refund={refund == '1'}"
+            ),
+        )
+    except BonusError as exc:
+        flash(request, exc.message, "bad")
+    else:
+        flash(request, "Настройки коммерческих сертификатов сохранены")
+    return RedirectResponse("/hr/settings#commercial-certs", status_code=303)
+
+
 @router.post("/hr/settings/debit-code")
 def settings_debit_code(
     request: Request,
@@ -2387,6 +2435,8 @@ def _render_settings(request: Request, db: Session, **extra):
     from bonus.sheets_sync import sheets_credentials_error
     from bonus.wallet_provider import wallet_provider_diagnostics
 
+    from bonus.commercial_flags import get_commercial_capabilities
+
     settings_row = get_app_settings(db)
     return render(
         request,
@@ -2394,6 +2444,7 @@ def _render_settings(request: Request, db: Session, **extra):
         section="settings",
         wallet_buttons_enabled=wallet_buttons_enabled(db),
         wallet_pilot_enabled=wallet_access_controls_enabled(db),
+        commercial_caps=get_commercial_capabilities(db),
         app_settings=settings_row,
         debit_lock_starts_local=format_msk_datetime_local(
             getattr(settings_row, "debit_lock_starts_at", None)

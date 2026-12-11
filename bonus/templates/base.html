@@ -55,6 +55,7 @@
       {% if user and user.role.value == 'admin' %}
       <a href="/hr/export" {% if section == 'export' %}class="is-on"{% endif %}>Рассылка</a>
       <a href="/hr/kassy" {% if section == 'kassy' %}class="is-on"{% endif %}>Кассы</a>
+      <a href="/hr/commercial-templates" {% if section == 'commercial_templates' %}class="is-on"{% endif %}>Коммерция</a>
       <a href="/hr/settings" {% if section == 'settings' %}class="is-on"{% endif %}>Настройки</a>
       {% endif %}
       {% if staff_role %}

@@ -11,6 +11,7 @@ class LedgerSheet(str, Enum):
     gift_birthday = "gift_birthday"
     birthday = "birthday"
     employee = "employee"
+    commercial = "commercial"
 
 
 # title в таблице, заголовки строки 1, требует ли дату рождения, разовый ли
@@ -111,6 +112,24 @@ LEDGER_SPECS: dict[LedgerSheet, tuple[str, tuple[str, ...], bool, bool]] = {
         False,
         False,
     ),
+    LedgerSheet.commercial: (
+        "коммерческие сертификаты",
+        (
+            "Номер",
+            "Дата продажи",
+            "Канал",
+            "ООО / эмитент",
+            "Точка / терминал",
+            "Номинал",
+            "Остаток обязательства",
+            "Статус",
+            "iiko order id",
+            "Фискальный документ",
+            "Комментарии",
+        ),
+        False,
+        False,
+    ),
 }
 
 LEDGER_CHOICES: tuple[tuple[str, str], ...] = (
@@ -119,6 +138,7 @@ LEDGER_CHOICES: tuple[tuple[str, str], ...] = (
     (LedgerSheet.gift_birthday.value, "Подарочные на день рождения"),
     (LedgerSheet.birthday.value, "Дни рождения"),
     (LedgerSheet.employee.value, "Карты сотрудников"),
+    (LedgerSheet.commercial.value, "Коммерческие (продажа)"),
 )
 
 

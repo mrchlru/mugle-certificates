@@ -17,6 +17,48 @@
     <p><a class="btn soft" href="/hr/settings/cards-export.xlsx">Скачать Excel</a></p>
   </section>
 
+  <section class="design-panel design-wallet-settings" id="commercial-certs" style="margin-top: 20px;">
+    <header class="design-panel-head">
+      <h2>Коммерческие сертификаты</h2>
+    </header>
+    <p class="muted design-hint">
+      Флаги по умолчанию выключены. Включайте только на тестовом стенде после настройки Office.
+      Без ККТ/принтера фискальные теги не подтверждены (LIVE_NOT_VERIFIED). Номера карт: <code>TL-xxxxx</code>.
+    </p>
+    <form method="post" action="/hr/settings/commercial" class="design-create stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label class="check">
+        <input type="checkbox" name="pos_sale" value="1" {% if commercial_caps.pos_sale %}checked{% endif %}>
+        Продажа на кассе (pos_sale)
+      </label>
+      <label class="check">
+        <input type="checkbox" name="redemption" value="1" {% if commercial_caps.redemption %}checked{% endif %}>
+        Погашение (redemption)
+      </label>
+      <label class="check">
+        <input type="checkbox" name="partial_redemption" value="1" {% if commercial_caps.partial_redemption %}checked{% endif %}>
+        Частичное погашение
+      </label>
+      <label class="check">
+        <input type="checkbox" name="online_sale" value="1" {% if commercial_caps.online_sale %}checked{% endif %}>
+        Онлайн-продажа (пока не трогать)
+      </label>
+      <label class="check">
+        <input type="checkbox" name="refund" value="1" {% if commercial_caps.refund %}checked{% endif %}>
+        Возвраты (пока не трогать)
+      </label>
+      <label>
+        Стратегия фискальной связи
+        <input name="fiscal_link_strategy" value="{{ commercial_caps.fiscal_link_strategy }}" maxlength="64">
+      </label>
+      <label>
+        Стратегия проводок
+        <input name="posting_strategy" value="{{ commercial_caps.posting_strategy }}" maxlength="64">
+      </label>
+      <button class="btn" type="submit">Сохранить коммерцию</button>
+    </form>
+  </section>
+
   <section class="design-panel design-wallet-settings" id="accrual-diag">
     <header class="design-panel-head">
       <h2>Ежедневное автоначисление</h2>

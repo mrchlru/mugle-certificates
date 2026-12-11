@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     iiko_plugin_payment_type_name: str = "Teams Pro Bonus"
     iiko_plugin_payment_system_key: str = "TeamsProBonus"
     iiko_plugin_payment_system_name: str = "Teams Pro"
-    iiko_plugin_latest_version: str = "1.1.0"
+    iiko_plugin_latest_version: str = "1.2.0"
     spasibo_push_provider: str = "log"
     spasibo_push_url: str = ""
     spasibo_push_key: str = ""

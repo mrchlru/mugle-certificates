@@ -327,6 +327,28 @@ class AppSettings(Base):
     debit_lock_segment_ids: Mapped[str] = mapped_column(
         String(500), default="", server_default=""
     )
+    # Коммерческие сертификаты: capability flags (по умолчанию выключены до PoC).
+    commercial_pos_sale_enabled: Mapped[bool] = mapped_column(
+        default=False, server_default="0"
+    )
+    commercial_redemption_enabled: Mapped[bool] = mapped_column(
+        default=False, server_default="0"
+    )
+    commercial_partial_redemption_enabled: Mapped[bool] = mapped_column(
+        default=False, server_default="0"
+    )
+    commercial_online_sale_enabled: Mapped[bool] = mapped_column(
+        default=False, server_default="0"
+    )
+    commercial_refund_enabled: Mapped[bool] = mapped_column(
+        default=False, server_default="0"
+    )
+    commercial_fiscal_link_strategy: Mapped[str] = mapped_column(
+        String(64), default="unset", server_default="unset"
+    )
+    commercial_posting_strategy: Mapped[str] = mapped_column(
+        String(64), default="unset", server_default="unset"
+    )
 
 
 class IikoTerminal(Base):
@@ -356,12 +378,13 @@ class IikoTerminal(Base):
 
 
 class IikoExpectedRestaurant(Base):
-    """Рестораны, где плагин должен быть установлен."""
+    """Рестораны, где плагин должен быть установлен; для коммерции — ООО эмитента."""
 
     __tablename__ = "iiko_expected_restaurants"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200), unique=True)
+    company: Mapped[str] = mapped_column(String(200), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: _utcnow())
 
 

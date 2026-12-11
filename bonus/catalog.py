@@ -50,6 +50,7 @@ DEFAULT_SEGMENTS: tuple[tuple[str, AccrualPeriod, bool, bool], ...] = (
     ("Подарок на день рождения", AccrualPeriod.none, True, True),
     ("Карта сотрудника", AccrualPeriod.monthly, False, False),
     ("Разовый", AccrualPeriod.none, False, True),
+    ("Коммерческий сертификат", AccrualPeriod.none, False, False),
 )
 
 # Старые названия из первого сида — подтягиваем периодичность и, где нужно, имя.
@@ -67,6 +68,7 @@ _LEGACY_SEGMENTS: dict[str, tuple[str, AccrualPeriod, bool, bool]] = {
     "подарок на день рождения": ("Подарок на день рождения", AccrualPeriod.none, True, True),
     "карта сотрудника": ("Карта сотрудника", AccrualPeriod.monthly, False, False),
     "разовый": ("Разовый", AccrualPeriod.none, False, True),
+    "коммерческий сертификат": ("Коммерческий сертификат", AccrualPeriod.none, False, False),
 }
 
 CARD_COLORS: tuple[tuple[str, str], ...] = (
