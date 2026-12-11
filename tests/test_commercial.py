@@ -372,8 +372,12 @@ def test_api_capabilities_and_sale(client: TestClient) -> None:
         json={"payment_confirmed": True, "fiscal_confirmed": True},
     )
     assert confirmed.status_code == 200
-    assert confirmed.json()["status"] == "active"
-    assert confirmed.json()["company"] == "ООО Тест Стенд"
+    body_ok = confirmed.json()
+    assert body_ok["status"] == "active"
+    assert body_ok["company"] == "ООО Тест Стенд"
+    assert body_ok["certificate_token"]
+    assert body_ok["public_number"].startswith("TL-")
+
 
 
 def _prepare_point_and_template(db: Session):

@@ -30,7 +30,7 @@ from bonus.commercial_service import (
 )
 from bonus.config import get_settings
 from bonus.db import get_db
-from bonus.models import Role, User
+from bonus.models import Certificate, Role, User
 from bonus.services import BonusError
 
 router = APIRouter(prefix="/api/commercial", tags=["commercial"])
@@ -246,10 +246,13 @@ def sale_confirm(
         )
     except BonusError as exc:
         raise HTTPException(status_code=400, detail=exc.message) from exc
+    token, card_url = _certificate_card_link(db, sale.certificate_id)
     return {
         "sale_id": sale.id,
         "certificate_id": sale.certificate_id,
         "public_number": sale.public_number,
+        "certificate_token": token,
+        "card_url": card_url,
         "status": sale.status,
         "payment_status": sale.payment_status,
         "fiscal_status": sale.fiscal_status,
@@ -385,3 +388,18 @@ def reconciliation(
     """Регистр сверки продаж/остатков (без токенов)."""
     rows = list_reconciliation_rows(db, issuer_id=issuer_id)
     return {"issuer_id": issuer_id or "all", "rows": rows}
+
+
+def _certificate_card_link(db: Session, certificate_id: int | None) -> tuple[str, str]:
+    """Токен и публичный URL карты для QR на кассе."""
+    if not certificate_id:
+        return "", ""
+    certificate = db.get(Certificate, certificate_id)
+    if certificate is None:
+        return "", ""
+    token = (certificate.token or "").strip()
+    if not token:
+        return "", ""
+    root = (get_settings().app_public_url or "").strip().rstrip("/")
+    card_url = f"{root}/c/{token}" if root else ""
+    return token, card_url
