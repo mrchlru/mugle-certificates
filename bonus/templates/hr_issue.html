@@ -42,17 +42,7 @@
     <h1>Выписать</h1>
     <form method="post" action="/hr/new" class="stack" id="issue-form">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
-      <fieldset class="ledger-field">
-        <legend>Лист учёта</legend>
-        <div class="ledger-grid" id="ledger-grid">
-          {% for value, title in ledger_choices %}
-          <label class="ledger-option">
-            <input type="radio" name="ledger_sheet" value="{{ value }}" data-birth="{{ '1' if value in ['birthday', 'gift_birthday'] else '0' }}" data-single="{{ '1' if value in ['birthday', 'gift_birthday'] else '0' }}" {% if value == 'employee' %}checked{% endif %}>
-            <span>{{ title }}</span>
-          </label>
-          {% endfor %}
-        </div>
-      </fieldset>
+      <p class="muted design-hint" id="ledger-hint">Лист учёта берётся из шаблона баннера.</p>
       <label class="field">ФИО
         <input name="full_name" id="field-name" required>
       </label>
@@ -108,9 +98,10 @@
       </fieldset>
       <label class="field">Шаблон баннера
         <select name="template_id" id="template-select">
-          <option value="0" data-discount="0" data-image="" data-logo="" data-color="" data-segment="" data-segment2="" data-name="">Без картинки</option>
+          <option value="0" data-discount="0" data-image="" data-logo="" data-color="" data-segment="" data-segment2="" data-name="" data-ledger="employee" data-birth="0" data-single="0">Без картинки</option>
           {% for item in templates %}
-          <option value="{{ item.id }}" data-name="{{ item.name }}" data-discount="{{ item.discount_percent or 0 }}" data-image="{{ media_url(item.image_path) }}" data-logo="{% if item.logo_path %}{{ media_url(item.logo_path) }}{% endif %}" data-color="{{ item.color or '' }}" data-segment="{{ item.segment_id or '' }}" data-segment2="{{ item.segment2_id or '' }}">{{ item.name }}{% if item.segment2_id %} · комбо{% endif %}{% if item.discount_percent %} · {{ item.discount_percent }}%{% endif %}</option>
+          {% set item_ledger = item.ledger_sheet or 'employee' %}
+          <option value="{{ item.id }}" data-name="{{ item.name }}" data-discount="{{ item.discount_percent or 0 }}" data-image="{{ media_url(item.image_path) }}" data-logo="{% if item.logo_path %}{{ media_url(item.logo_path) }}{% endif %}" data-color="{{ item.color or '' }}" data-segment="{{ item.segment_id or '' }}" data-segment2="{{ item.segment2_id or '' }}" data-ledger="{{ item_ledger }}" data-birth="{{ '1' if item_ledger in ['birthday', 'gift_birthday'] else '0' }}" data-single="{{ '1' if item_ledger in ['birthday', 'gift_birthday'] else '0' }}">{{ item.name }}{% if item.segment2_id %} · комбо{% endif %}{% if item.discount_percent %} · {{ item.discount_percent }}%{% endif %}</option>
           {% endfor %}
         </select>
       </label>
@@ -190,13 +181,14 @@
     colorApi = pickers.issue || null;
   }
 
-  function selectedLedger() {
-    return document.querySelector('input[name="ledger_sheet"]:checked');
+  function selectedTemplateOption() {
+    if (!templates || templates.selectedIndex < 0) return null;
+    return templates.options[templates.selectedIndex];
   }
 
   function syncLedger() {
-    var ledger = selectedLedger();
-    var needBirth = ledger && ledger.getAttribute("data-birth") === "1";
+    var opt = selectedTemplateOption();
+    var needBirth = opt && opt.getAttribute("data-birth") === "1";
     if (birthField) birthField.hidden = !needBirth;
     if (birthInput) birthInput.required = !!needBirth;
     syncExpiry();
@@ -214,8 +206,8 @@
     singleUseBox.disabled = false;
     if (singleUseComboHint) singleUseComboHint.hidden = true;
     var on = false;
-    var ledger = selectedLedger();
-    if (ledger && ledger.getAttribute("data-single") === "1") on = true;
+    var tpl = selectedTemplateOption();
+    if (tpl && tpl.getAttribute("data-single") === "1") on = true;
     if (select && select.selectedIndex > 0) {
       var opt = select.options[select.selectedIndex];
       if (opt.getAttribute("data-single-use") === "1") on = true;
@@ -444,6 +436,7 @@
         syncWeekdays();
       }
     }
+    syncLedger();
   }
 
   function findTemplateForSegment(segmentId) {
@@ -463,9 +456,6 @@
     colorApi.apply(raw);
   }
 
-  document.querySelectorAll('input[name="ledger_sheet"]').forEach(function (radio) {
-    radio.addEventListener("change", syncLedger);
-  });
   if (select) {
     select.addEventListener("change", function () {
       if (comboMode) return;

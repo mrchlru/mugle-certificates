@@ -60,6 +60,7 @@ class AuditAction(str, enum.Enum):
     link_delivery_mark = "link_delivery_mark"
     login_unblock = "login_unblock"
     sheets_dedupe = "sheets_dedupe"
+    sheets_reclassify = "sheets_reclassify"
     debit_code_settings = "debit_code_settings"
     wallet_access_grant = "wallet_access_grant"
     wallet_access_revoke = "wallet_access_revoke"
@@ -183,6 +184,12 @@ class CardTemplate(Base):
     hide_holder: Mapped[bool] = mapped_column(default=False)
     # JSON-список ключей «город||название»; пусто = все партнёры из каталога.
     partner_keys: Mapped[str] = mapped_column(Text, default="")
+    # Куда писать выпуск в Google Sheets (employee / barter / thanks / …).
+    ledger_sheet: Mapped[str] = mapped_column(
+        String(32),
+        default=LedgerSheet.employee.value,
+        index=True,
+    )
     is_active: Mapped[bool] = mapped_column(default=True)
     # Мягкое удаление: не для новых карт; выпущенные сохраняют визуал по template_id.
     is_deleted: Mapped[bool] = mapped_column(default=False)

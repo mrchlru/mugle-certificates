@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from bonus.config import get_settings
 from bonus.ledger import (
+    CERTIFICATE_LEDGER_SHEETS,
     LedgerSheet,
     ledger_headers,
     ledger_is_single_use,
@@ -96,6 +97,13 @@ def sync_certificate_issued(
         return False
     try:
         kind = parse_ledger_sheet(certificate.ledger_sheet)
+        if not _is_profile_ledger(kind):
+            logger.info(
+                "Google Sheets: выпуск %s пропущен — лист «%s» не для профилей карт",
+                certificate.public_number,
+                ledger_title(kind),
+            )
+            return True
         worksheet = _worksheet(kind)
         row_index = _ensure_certificate_row(
             worksheet,
@@ -190,6 +198,10 @@ def sync_certificates_issued_batch(items: list[SheetIssuedItem]) -> SheetBatchRe
                 "Google Sheets: неизвестный лист учёта у %s",
                 item.certificate.public_number,
             )
+            continue
+        if not _is_profile_ledger(kind):
+            skipped += 1
+            ok_ids.append(item.certificate.id)
             continue
         grouped.setdefault(kind, []).append(item)
     for kind, group in grouped.items():
@@ -306,7 +318,7 @@ def dedupe_all_ledger_sheets() -> SheetDedupeResult:
     per_sheet: list[tuple[str, int]] = []
     errors: list[str] = []
     total = 0
-    kinds = list(LedgerSheet)
+    kinds = sorted(CERTIFICATE_LEDGER_SHEETS, key=lambda item: item.value)
     with _SHEETS_WRITE_LOCK:
         for index, kind in enumerate(kinds):
             title = ledger_title(kind)
@@ -356,6 +368,8 @@ def sync_certificate_usage(
         return False
     try:
         kind = parse_ledger_sheet(certificate.ledger_sheet)
+        if not _is_profile_ledger(kind):
+            return True
         with _SHEETS_WRITE_LOCK:
             worksheet = _worksheet(kind)
             row_index = _ensure_certificate_row(
@@ -445,6 +459,48 @@ def _is_permission_error(exc: BaseException) -> bool:
     return "403" in text or "permission" in text or "не удалось создать вкладку" in text
 
 
+def append_spasibo_purchase(
+    *,
+    purchase_title: str,
+    purchased_on: date,
+    quantity: int,
+    card_number: str,
+    holder_name: str,
+) -> bool:
+    """Дописывает строку покупки бонусов Спасибо на отдельный лист."""
+    if not sheets_enabled():
+        logger.warning(
+            "Google Sheets: покупка Спасибо не записана — нет spreadsheet id или ключа SA"
+        )
+        return False
+    try:
+        kind = LedgerSheet.spasibo_purchases
+        with _SHEETS_WRITE_LOCK:
+            worksheet = _worksheet(kind)
+            row = [
+                (purchase_title or "Начисление бонусов Спасибо").strip()[:200],
+                format_date(purchased_on),
+                str(max(0, int(quantity))),
+                (card_number or "").strip(),
+                (holder_name or "").strip(),
+            ]
+            _append_row(worksheet, row)
+        logger.info(
+            "Google Sheets: покупка Спасибо %s ×%s → «%s»",
+            card_number,
+            quantity,
+            ledger_title(kind),
+        )
+        return True
+    except Exception as exc:
+        logger.exception(
+            "Google Sheets: не удалось записать покупку Спасибо (%s). %s",
+            exc,
+            _permission_hint() if _is_permission_error(exc) else "",
+        )
+        return False
+
+
 def delete_certificate_row(public_number: str, ledger_sheet: str) -> bool:
     """Удаляет строку карты из Google Sheets целиком."""
     if not sheets_enabled():
@@ -455,6 +511,8 @@ def delete_certificate_row(public_number: str, ledger_sheet: str) -> bool:
         return False
     try:
         kind = parse_ledger_sheet(ledger_sheet)
+        if not _is_profile_ledger(kind):
+            return True
         with _SHEETS_WRITE_LOCK:
             worksheet = _worksheet(kind)
             row_index = _find_row(worksheet, public_number)
@@ -678,6 +736,17 @@ def _usage_place_label(entry: SheetUsageEntry) -> str:
     if order:
         return f"заказ {order}"
     return "—"
+
+
+def _is_profile_ledger(kind: LedgerSheet) -> bool:
+    """Листы с профилем карты (номер в A + колонки использования)."""
+    return kind in {
+        LedgerSheet.barter,
+        LedgerSheet.thanks,
+        LedgerSheet.gift_birthday,
+        LedgerSheet.birthday,
+        LedgerSheet.employee,
+    }
 
 
 def ensure_ledger_worksheets() -> list[str]:

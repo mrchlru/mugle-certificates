@@ -53,6 +53,7 @@ _ACTION_LABELS: dict[str, str] = {
     AuditAction.link_delivery_mark.value: "Отметка рассылки",
     AuditAction.login_unblock.value: "Разблокировка входа",
     AuditAction.sheets_dedupe.value: "Очистка дублей Google Sheets",
+    AuditAction.sheets_reclassify.value: "Раскладка карт по листам Google Sheets",
     AuditAction.wallet_access_grant.value: "Wallet: выдача доступа",
     AuditAction.wallet_access_revoke.value: "Wallet: снятие доступа",
     AuditAction.wallet_issue.value: "Wallet: выдача pass",

@@ -114,6 +114,10 @@ def ensure_schema(engine: Engine) -> None:
             statements.append(
                 "ALTER TABLE card_templates ADD COLUMN partner_keys TEXT DEFAULT ''"
             )
+        if "ledger_sheet" not in columns:
+            statements.append(
+                "ALTER TABLE card_templates ADD COLUMN ledger_sheet VARCHAR(32) DEFAULT 'employee'"
+            )
     if "certificate_parts" not in tables:
         statements.append(
             """
