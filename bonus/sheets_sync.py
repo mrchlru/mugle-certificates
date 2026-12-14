@@ -104,30 +104,25 @@ def sync_certificate_issued(
                 ledger_title(kind),
             )
             return True
-        worksheet = _worksheet(kind)
-        row_index = _ensure_certificate_row(
-            worksheet,
-            kind,
-            certificate,
-            holder,
-            segment_name=segment_name,
-        )
-        _write_profile_columns(
-            worksheet,
-            kind,
-            row_index,
-            certificate,
-            holder,
-            segment_name=segment_name,
-        )
-        _paint_certificate_row(
-            worksheet,
-            kind,
-            row_index,
-            certificate,
-            usages=[],
-            expired=False,
-        )
+        with _SHEETS_WRITE_LOCK:
+            worksheet = _worksheet(kind)
+            row_index = _ensure_certificate_row(
+                worksheet,
+                kind,
+                certificate,
+                holder,
+                segment_name=segment_name,
+            )
+            _flush_certificate_row(
+                worksheet,
+                kind,
+                row_index,
+                certificate,
+                holder,
+                segment_name=segment_name,
+                usages=[],
+                expired=False,
+            )
         logger.info(
             "Google Sheets: выпуск %s → лист «%s», строка %s",
             certificate.public_number,
@@ -379,60 +374,31 @@ def sync_certificate_usage(
                 holder,
                 segment_name=segment_name,
             )
-            _write_profile_columns(
+            _flush_certificate_row(
                 worksheet,
                 kind,
                 row_index,
                 certificate,
                 holder,
                 segment_name=segment_name,
-            )
-            date_col, amount_col, place_col = _usage_columns(kind)
-            if expired:
-                _set_cell(worksheet, row_index, date_col, _EXPIRED_MARK)
-                _set_cell(
-                    worksheet, row_index, amount_col, format_money_plain(certificate.balance)
-                )
-                _paint_certificate_row(
-                    worksheet,
-                    kind,
-                    row_index,
-                    certificate,
-                    usages=usages,
-                    expired=True,
-                )
-                logger.info(
-                    "Google Sheets: %s помечена «истек» на листе «%s»",
-                    certificate.public_number,
-                    worksheet.title,
-                )
-                return True
-            _write_usage_columns(
-                worksheet,
-                kind,
-                row_index,
-                date_col,
-                amount_col,
-                place_col,
-                usages,
-                remaining_kopecks=certificate.balance,
-            )
-            _paint_certificate_row(
-                worksheet,
-                kind,
-                row_index,
-                certificate,
                 usages=usages,
-                expired=False,
+                expired=expired,
             )
-        logger.info(
-            "Google Sheets: %s — %s списаний на листе «%s», строка %s, остаток %s",
-            certificate.public_number,
-            len(usages),
-            worksheet.title,
-            row_index,
-            certificate.balance,
-        )
+        if expired:
+            logger.info(
+                "Google Sheets: %s помечена «истек» на листе «%s»",
+                certificate.public_number,
+                worksheet.title,
+            )
+        else:
+            logger.info(
+                "Google Sheets: %s — %s списаний на листе «%s», строка %s, остаток %s",
+                certificate.public_number,
+                len(usages),
+                worksheet.title,
+                row_index,
+                certificate.balance,
+            )
         return True
     except Exception as exc:
         hint = _permission_hint() if _is_permission_error(exc) else ""
@@ -602,15 +568,81 @@ def _row_from_append_response(response: Any) -> int | None:
     return int(digits) if digits.isdigit() else None
 
 
-def _write_balance_cell(
+def _flush_certificate_row(
     worksheet: Any,
     kind: LedgerSheet,
     row_index: int,
-    remaining_kopecks: int,
+    certificate: Certificate,
+    holder: User,
+    *,
+    segment_name: str,
+    usages: list[SheetUsageEntry],
+    expired: bool,
 ) -> None:
-    """Пишет текущий остаток бонусов в колонку «Сумма» использования."""
-    _, amount_col, _ = _usage_columns(kind)
-    _set_cell(worksheet, row_index, amount_col, format_money_plain(remaining_kopecks))
+    """Пишет всю строку карты одним update + один format (экономия write-квоты)."""
+    row = _build_full_row(
+        kind,
+        certificate,
+        holder,
+        segment_name=segment_name,
+        usages=usages,
+        expired=expired,
+    )
+    _update_row_values(worksheet, kind, row_index, row)
+    _paint_certificate_row(
+        worksheet,
+        kind,
+        row_index,
+        certificate,
+        usages=usages,
+        expired=expired,
+    )
+
+
+def _build_full_row(
+    kind: LedgerSheet,
+    certificate: Certificate,
+    holder: User,
+    *,
+    segment_name: str,
+    usages: list[SheetUsageEntry],
+    expired: bool,
+) -> list[str]:
+    """Собирает значения всех колонок листа для одной карты."""
+    row = _issue_row(kind, certificate, holder, segment_name=segment_name)
+    date_col, amount_col, place_col = _usage_columns(kind)
+    balance = format_money_plain(certificate.balance)
+    if expired:
+        row[date_col - 1] = _EXPIRED_MARK
+        row[amount_col - 1] = balance
+        return row
+    if not usages:
+        row[date_col - 1] = ""
+        row[amount_col - 1] = balance
+        row[place_col - 1] = ""
+        return row
+    if ledger_is_single_use(kind):
+        last = usages[-1]
+        row[date_col - 1] = format_date(last.used_on)
+        row[amount_col - 1] = balance
+        row[place_col - 1] = _usage_place_label(last)
+        return row
+    row[date_col - 1] = ", ".join(format_date(item.used_on) for item in usages)
+    row[amount_col - 1] = balance
+    row[place_col - 1] = ", ".join(_usage_place_label(item) for item in usages)
+    return row
+
+
+def _update_row_values(
+    worksheet: Any,
+    kind: LedgerSheet,
+    row_index: int,
+    row: list[str],
+) -> None:
+    """Один write request на всю строку вместо update_cell по ячейкам."""
+    last_col = _column_letter(len(ledger_headers(kind)))
+    a1 = f"A{row_index}:{last_col}{row_index}"
+    worksheet.update(a1, [row], value_input_option="USER_ENTERED")
 
 
 def _paint_certificate_row(
@@ -658,71 +690,6 @@ def _column_letter(index: int) -> str:
         current, remainder = divmod(current - 1, 26)
         letters = chr(65 + remainder) + letters
     return letters
-
-
-def _write_profile_columns(
-    worksheet: Any,
-    kind: LedgerSheet,
-    row_index: int,
-    certificate: Certificate,
-    holder: User,
-    *,
-    segment_name: str,
-) -> None:
-    """Обновляет поля карты в строке (ФИО, срок, номинал, остаток и т.д.)."""
-    headers = ledger_headers(kind)
-    expires = format_date(certificate.expires_on) if certificate.expires_on else ""
-    birth = format_date(certificate.birth_date) if certificate.birth_date else ""
-    reason = (segment_name or "").strip()
-    values: dict[str, str] = {
-        "ФИО Сотрудника": holder.full_name.strip(),
-        "ФИО": holder.full_name.strip(),
-        "ООО": (certificate.company or "").strip(),
-        "Ресторан/офис": (holder.department or "").strip(),
-        "Должность": (holder.job_title or "").strip(),
-        "повод/бартер": reason,
-        "повод": reason,
-        "сегмент": reason,
-        "срок действия до": expires,
-        "Дата рождения": birth,
-        "Сумма сертификата": format_money_plain(certificate.nominal),
-        "Комментарии": (certificate.note or "").strip(),
-    }
-    for index, header in enumerate(headers, start=1):
-        if header not in values:
-            continue
-        _set_cell(worksheet, row_index, index, values[header])
-    _write_balance_cell(worksheet, kind, row_index, certificate.balance)
-
-
-def _write_usage_columns(
-    worksheet: Any,
-    kind: LedgerSheet,
-    row_index: int,
-    date_col: int,
-    amount_col: int,
-    place_col: int,
-    usages: list[SheetUsageEntry],
-    *,
-    remaining_kopecks: int,
-) -> None:
-    """Перезаписывает даты, остаток и ресторан/заказ по журналу списаний."""
-    if not usages:
-        _set_cell(worksheet, row_index, date_col, "")
-        _set_cell(worksheet, row_index, amount_col, format_money_plain(remaining_kopecks))
-        _set_cell(worksheet, row_index, place_col, "")
-        return
-    if ledger_is_single_use(kind):
-        last = usages[-1]
-        _set_cell(worksheet, row_index, date_col, format_date(last.used_on))
-        _set_cell(worksheet, row_index, amount_col, format_money_plain(remaining_kopecks))
-        _set_cell(worksheet, row_index, place_col, _usage_place_label(last))
-        return
-    dates = ", ".join(format_date(item.used_on) for item in usages)
-    places = ", ".join(_usage_place_label(item) for item in usages)
-    _set_cell(worksheet, row_index, date_col, dates)
-    _set_cell(worksheet, row_index, amount_col, format_money_plain(remaining_kopecks))
-    _set_cell(worksheet, row_index, place_col, places)
 
 
 def _usage_place_label(entry: SheetUsageEntry) -> str:

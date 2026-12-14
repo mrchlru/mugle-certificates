@@ -27,12 +27,13 @@ from bonus.values import today_msk
 
 logger = logging.getLogger("bonus.sheets_queue")
 
-_BATCH_SIZE = 4
-_SLEEP_BETWEEN_JOBS_SEC = 2.0
-_QUOTA_BACKOFF_SEC = 55.0
-_MAX_ATTEMPTS = 12
+# Google Sheets: ~60 write/min на пользователя. Одна карта = 1–3 write после batch-правки.
+_BATCH_SIZE = 1
+_SLEEP_BETWEEN_JOBS_SEC = 4.0
+_QUOTA_BACKOFF_SEC = 75.0
+_MAX_ATTEMPTS = 40
 _POLL_IDLE_SEC = 5.0
-_SLEEP_AFTER_WORK_SEC = 2.5
+_SLEEP_AFTER_WORK_SEC = 4.0
 
 
 def enqueue_certificate_ids(db: Session, certificate_ids: list[int]) -> int:
@@ -95,6 +96,45 @@ def enqueue_certificate_delete(db: Session, certificate: Certificate) -> None:
     job.last_error = ""
     job.updated_at = _utcnow()
     db.commit()
+
+
+def enqueue_certificate_relocate(
+    db: Session,
+    certificate_id: int,
+    *,
+    public_number: str,
+    old_ledger: str,
+) -> bool:
+    """Очередь: удалить со старого листа (или нескольких), затем синк на текущий."""
+    number = (public_number or "").strip()
+    previous = (old_ledger or "").strip()
+    if not number or not previous:
+        enqueue_certificate_ids(db, [certificate_id])
+        return False
+    enqueue_certificate_ids(db, [certificate_id])
+    job = db.scalar(
+        select(SheetsSyncJob).where(SheetsSyncJob.certificate_id == certificate_id)
+    )
+    if job is None:
+        return False
+    ledgers = _merge_ledger_list(job.sheet_ledger_sheet if job.job_kind == "relocate" else "", previous)
+    job.job_kind = "relocate"
+    job.sheet_public_number = number
+    job.sheet_ledger_sheet = ",".join(ledgers)
+    job.status = "pending"
+    job.attempts = 0
+    job.last_error = ""
+    job.updated_at = _utcnow()
+    db.commit()
+    return True
+
+
+def _merge_ledger_list(raw: str, extra: str) -> list[str]:
+    """Склеивает список старых листов без дублей."""
+    items = [part.strip() for part in (raw or "").split(",") if part.strip()]
+    if extra.strip() and extra.strip() not in items:
+        items.append(extra.strip())
+    return items
 
 
 def queue_stats(db: Session) -> dict[str, int]:
@@ -190,6 +230,8 @@ def process_sheets_queue_once(limit: int = _BATCH_SIZE) -> dict[str, int]:
             kind = (job.job_kind or "sync").strip().lower()
             if kind == "delete":
                 ok, retryable, err = _process_delete_job(job)
+            elif kind == "relocate":
+                ok, retryable, err = _process_relocate_job(db, job)
             else:
                 ok, retryable, err = _process_sync_job(db, job)
             job.attempts += 1
@@ -239,6 +281,22 @@ def _process_delete_job(job: SheetsSyncJob) -> tuple[bool, bool, str]:
     if ok:
         return True, False, ""
     return False, True, "Квота Google Sheets — удаление повторим позже"
+
+
+def _process_relocate_job(db: Session, job: SheetsSyncJob) -> tuple[bool, bool, str]:
+    """Удаляет со старых листов и пишет карту на актуальный лист учёта."""
+    number = job.sheet_public_number.strip()
+    pending = [part.strip() for part in (job.sheet_ledger_sheet or "").split(",") if part.strip()]
+    if not number or not pending:
+        return _process_sync_job(db, job)
+    while pending:
+        ledger = pending[0]
+        if not delete_certificate_row(number, ledger):
+            job.sheet_ledger_sheet = ",".join(pending)
+            return False, True, "Квота Google Sheets — перенос повторим позже"
+        pending.pop(0)
+        job.sheet_ledger_sheet = ",".join(pending)
+    return _process_sync_job(db, job)
 
 
 def _process_sync_job(db: Session, job: SheetsSyncJob) -> tuple[bool, bool, str]:

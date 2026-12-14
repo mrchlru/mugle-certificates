@@ -463,15 +463,21 @@ def update_template(
         old_logo = template.logo_path or ""
         template.logo_path = stored_logo
     _sync_certificates_to_template_look(db, template)
-    moved_ids: list[int] = []
+    moves: list[tuple[int, str, str]] = []
     if old_ledger != sheet.value:
-        moved_ids = _reassign_certificates_ledger(db, template, old_ledger=old_ledger)
+        moves = _reassign_certificates_ledger(db, template, old_ledger=old_ledger)
     db.commit()
     db.refresh(template)
-    if moved_ids:
-        from bonus.sheets_queue import enqueue_certificate_ids
+    if moves:
+        from bonus.sheets_queue import enqueue_certificate_relocate
 
-        enqueue_certificate_ids(db, moved_ids)
+        for certificate_id, public_number, previous in moves:
+            enqueue_certificate_relocate(
+                db,
+                certificate_id,
+                public_number=public_number,
+                old_ledger=previous,
+            )
     if old_banner and old_banner != template.image_path:
         delete_template_object(old_banner)
     if old_logo and old_logo != template.logo_path:
@@ -484,10 +490,12 @@ def _reassign_certificates_ledger(
     template: CardTemplate,
     *,
     old_ledger: str,
-) -> list[int]:
-    """Меняет лист учёта у карт шаблона; возвращает id для очереди Sheets."""
+) -> list[tuple[int, str, str]]:
+    """Меняет лист учёта у карт шаблона.
+
+    Возвращает кортежи (id, номер, старый лист) для очереди relocate.
+    """
     from bonus.models import Certificate
-    from bonus.sheets_sync import delete_certificate_row, sheets_enabled
     from sqlalchemy import select
 
     rows = db.scalars(
@@ -499,20 +507,16 @@ def _reassign_certificates_ledger(
     if not rows:
         return []
     target = (template.ledger_sheet or "").strip()
-    moved_ids: list[int] = []
+    moves: list[tuple[int, str, str]] = []
     for certificate in rows:
         current = (certificate.ledger_sheet or "").strip()
         if current == target:
             continue
         previous = current or old_ledger
         certificate.ledger_sheet = target
-        moved_ids.append(certificate.id)
-        if sheets_enabled() and previous and previous != target:
-            try:
-                delete_certificate_row(certificate.public_number, previous)
-            except Exception:
-                pass
-    return moved_ids
+        if previous and previous != target:
+            moves.append((certificate.id, certificate.public_number, previous))
+    return moves
 
 
 def _sync_certificates_to_template_look(db: Session, template: CardTemplate) -> None:
