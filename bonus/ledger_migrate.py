@@ -168,7 +168,11 @@ def collect_misplaced_moves(db: Session) -> tuple[list[_SheetMove], list[str]]:
 
 
 def run_ledger_reclassify(db: Session) -> LedgerReclassifyResult:
-    """Шаблоны → карты в БД → вкладки → все правки Sheets только через очередь."""
+    """Шаблоны → карты в БД → создать вкладки → переносы только в очередь.
+
+    Сканирование чужих строк по всем листам не делаем в HTTP: это жрёт Read quota.
+    Удаление со старого листа делает фоновый relocate по данным БД.
+    """
     errors: list[str] = []
     cred = sheets_credentials_error()
     if cred:
@@ -181,20 +185,27 @@ def run_ledger_reclassify(db: Session) -> LedgerReclassifyResult:
             created = ensure_ledger_worksheets()
         except Exception as exc:
             logger.exception("ensure_ledger_worksheets")
-            errors.append(f"Вкладки: {exc}")
-    misplaced_moves: list[_SheetMove] = []
-    if sheets_enabled() and not cred:
-        misplaced_moves, purge_errors = collect_misplaced_moves(db)
-        errors.extend(purge_errors)
-    queued = _enqueue_moves(db, moves + misplaced_moves)
+            if _is_quota_message(str(exc)):
+                errors.append(
+                    "Квота Google Sheets при создании вкладок — очередь досоздаст листы позже. "
+                    f"{exc}"
+                )
+            else:
+                errors.append(f"Вкладки: {exc}")
+    queued = _enqueue_moves(db, moves)
     return LedgerReclassifyResult(
         templates_updated=templates_updated,
         certificates_updated=certificates_updated,
         sheets_queued=queued,
         worksheets_created=tuple(created),
-        misplaced_removed=len(misplaced_moves),
+        misplaced_removed=0,
         errors=tuple(errors),
     )
+
+
+def _is_quota_message(text: str) -> bool:
+    folded = (text or "").casefold()
+    return "429" in folded or "quota" in folded or "квота" in folded
 
 
 def _enqueue_moves(db: Session, moves: list[_SheetMove]) -> int:

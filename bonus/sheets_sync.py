@@ -420,9 +420,11 @@ def sync_certificate_usage(
 
 
 def _is_permission_error(exc: BaseException) -> bool:
-    """Google ответил 403 / нет прав на таблицу."""
+    """Google ответил 403 / нет прав на таблицу (не путать с квотой 429)."""
+    if _is_quota_error(exc):
+        return False
     text = str(exc).casefold()
-    return "403" in text or "permission" in text or "не удалось создать вкладку" in text
+    return "403" in text or "permission_denied" in text or "the caller does not have permission" in text
 
 
 def append_spasibo_purchase(
@@ -717,20 +719,16 @@ def _is_profile_ledger(kind: LedgerSheet) -> bool:
 
 
 def ensure_ledger_worksheets() -> list[str]:
-    """Создаёт вкладки с заголовками, если их ещё нет. Для ручной проверки."""
+    """Создаёт только отсутствующие вкладки. Существующие заголовки не переписывает."""
     created: list[str] = []
+    book = _spreadsheet()
     for kind in LedgerSheet:
         title = ledger_title(kind)
-        worksheet = _worksheet(kind)
-        headers = list(ledger_headers(kind))
-        existing = worksheet.row_values(1)
-        if existing != headers:
-            if existing:
-                worksheet.delete_rows(1)
-            worksheet.insert_row(headers, 1)
-            created.append(title)
-        elif title not in created:
-            created.append(title)
+        if _find_worksheet(book, title) is not None:
+            continue
+        _create_ledger_worksheet(book, kind)
+        created.append(title)
+        time.sleep(1.5)
     return created
 
 
@@ -961,25 +959,7 @@ def _worksheet(kind: LedgerSheet) -> Any:
     book = _spreadsheet()
     worksheet = _find_worksheet(book, title)
     if worksheet is None:
-        existing = _worksheet_titles(book)
-        if existing:
-            raise RuntimeError(
-                f"Лист «{title}» не найден. В таблице есть: {existing}. "
-                "Переименуйте вкладку или выберите другой лист учёта при выпуске. "
-                f"{_permission_hint()}"
-            )
-        try:
-            worksheet = book.add_worksheet(
-                title=title,
-                rows=2000,
-                cols=len(ledger_headers(kind)),
-            )
-        except Exception as exc:
-            raise RuntimeError(
-                f"Пустая таблица: не удалось создать лист «{title}»: {exc}. "
-                f"{_permission_hint()}"
-            ) from exc
-        worksheet.append_row(list(ledger_headers(kind)), value_input_option="USER_ENTERED")
+        worksheet = _create_ledger_worksheet(book, kind)
         _WORKSHEET_CACHE[title] = (worksheet, time.monotonic())
         return worksheet
     headers = list(ledger_headers(kind))
@@ -991,6 +971,30 @@ def _worksheet(kind: LedgerSheet) -> Any:
         if len(current) == 0:
             worksheet.update("A1", [headers])
     _WORKSHEET_CACHE[title] = (worksheet, time.monotonic())
+    return worksheet
+
+
+def _create_ledger_worksheet(book: Any, kind: LedgerSheet) -> Any:
+    """Создаёт отсутствующую вкладку с заголовками (даже если другие листы уже есть)."""
+    title = ledger_title(kind)
+    try:
+        worksheet = book.add_worksheet(
+            title=title,
+            rows=2000,
+            cols=len(ledger_headers(kind)),
+        )
+    except Exception as exc:
+        if _is_quota_error(exc):
+            raise RuntimeError(
+                f"Квота Google Sheets: не удалось создать лист «{title}». "
+                "Повторите позже — очередь продолжит сама."
+            ) from exc
+        hint = f" {_permission_hint()}" if _is_permission_error(exc) else ""
+        raise RuntimeError(
+            f"Не удалось создать лист «{title}»: {exc}.{hint}"
+        ) from exc
+    worksheet.append_row(list(ledger_headers(kind)), value_input_option="USER_ENTERED")
+    logger.info("Google Sheets: создан лист «%s»", title)
     return worksheet
 
 

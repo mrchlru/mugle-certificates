@@ -1142,17 +1142,16 @@ def settings_sheets_reclassify(
         action=AuditAction.sheets_reclassify,
         summary=(
             f"Шаблоны {result.templates_updated}, карты {result.certificates_updated}, "
-            f"очередь {result.sheets_queued}, чужих на листах {result.misplaced_removed}"
+            f"очередь {result.sheets_queued}"
         ),
         target_type="sheets",
         detail="settings_sheets_reclassify",
     )
     message = (
         f"Готово: шаблонов обновлено {result.templates_updated}, "
-        f"карт перенесено {result.certificates_updated}, "
-        f"в очередь Sheets {result.sheets_queued} "
-        f"(правки таблицы идут фоном с паузами под квоту Google), "
-        f"чужих строк в очереди {result.misplaced_removed}."
+        f"карт перенесено в БД {result.certificates_updated}, "
+        f"в очередь Sheets {result.sheets_queued}. "
+        "Таблица правится фоном с паузами (квота Google ~60 write/min)."
     )
     if result.worksheets_created:
         message += " Созданы вкладки: " + ", ".join(result.worksheets_created) + "."
