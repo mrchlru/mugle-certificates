@@ -128,6 +128,37 @@ def test_spasibo_redeem_idempotent(client: TestClient) -> None:
     assert second.json()["replayed"] is True
 
 
+def test_spasibo_redeem_enqueues_sheet_job(client: TestClient) -> None:
+    from sqlalchemy import select
+
+    from bonus.models import SpasiboPurchaseSheetJob
+    from bonus.sheets_queue import enqueue_missing_spasibo_purchases, queue_stats
+
+    headers = {
+        "X-Spasibo-Key": "test-spasibo-key",
+        "Idempotency-Key": "purchase-sheet-1",
+    }
+    response = client.post(
+        "/api/spasibo/redeem",
+        json={"spasibo_user_id": "321", "bonus_amount_rub": 250},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["replayed"] is False
+
+    db = database.open_session()
+    try:
+        jobs = list(db.scalars(select(SpasiboPurchaseSheetJob)).all())
+        assert len(jobs) == 1
+        assert jobs[0].status == "pending"
+        assert jobs[0].quantity_rub == 250
+        assert jobs[0].card_number
+        assert queue_stats(db)["spasibo_pending"] == 1
+        assert enqueue_missing_spasibo_purchases(db) == 0
+    finally:
+        db.close()
+
+
 def test_spasibo_card_visible_with_zero_balance(client: TestClient) -> None:
     from bonus.parts import list_parts
 

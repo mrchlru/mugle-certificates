@@ -531,6 +531,35 @@ class SheetsSyncJob(Base):
     )
 
 
+class SpasiboPurchaseSheetJob(Base):
+    """Очередь строк листа «покупки Спасибо» (отдельно от sync карт)."""
+
+    __tablename__ = "spasibo_purchase_sheet_jobs"
+    __table_args__ = (
+        UniqueConstraint("transaction_id", name="uq_spasibo_purchase_sheet_tx"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"), index=True)
+    certificate_id: Mapped[int] = mapped_column(ForeignKey("certificates.id"), index=True)
+    purchase_title: Mapped[str] = mapped_column(String(200), default="")
+    quantity_rub: Mapped[int] = mapped_column(Integer, default=0)
+    purchased_on: Mapped[date] = mapped_column(Date)
+    card_number: Mapped[str] = mapped_column(String(32), default="")
+    holder_name: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: _utcnow(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: _utcnow(),
+    )
+
+
 class Transaction(Base):
     """Одна операция по сертификату. Суммы хранятся в копейках."""
 

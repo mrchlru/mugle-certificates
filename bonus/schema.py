@@ -410,6 +410,27 @@ def ensure_schema(engine: Engine) -> None:
             statements.append(
                 "ALTER TABLE sheets_sync_jobs ADD COLUMN sheet_ledger_sheet VARCHAR(32) DEFAULT ''"
             )
+    if "spasibo_purchase_sheet_jobs" not in tables:
+        statements.append(
+            """
+            CREATE TABLE spasibo_purchase_sheet_jobs (
+                id INTEGER PRIMARY KEY,
+                transaction_id INTEGER NOT NULL,
+                certificate_id INTEGER NOT NULL,
+                purchase_title VARCHAR(200) DEFAULT '',
+                quantity_rub INTEGER DEFAULT 0,
+                purchased_on DATE NOT NULL,
+                card_number VARCHAR(32) DEFAULT '',
+                holder_name VARCHAR(200) DEFAULT '',
+                status VARCHAR(16) DEFAULT 'pending',
+                attempts INTEGER DEFAULT 0,
+                last_error VARCHAR(500) DEFAULT '',
+                created_at TIMESTAMP,
+                updated_at TIMESTAMP,
+                CONSTRAINT uq_spasibo_purchase_sheet_tx UNIQUE (transaction_id)
+            )
+            """
+        )
     if "debit_challenges" not in tables:
         statements.append(
             """

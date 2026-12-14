@@ -461,11 +461,18 @@ def append_spasibo_purchase(
         )
         return True
     except Exception as exc:
-        logger.exception(
-            "Google Sheets: не удалось записать покупку Спасибо (%s). %s",
-            exc,
-            _permission_hint() if _is_permission_error(exc) else "",
-        )
+        if _is_quota_error(exc):
+            logger.warning(
+                "Google Sheets: квота API, покупка Спасибо отложена (%s)",
+                exc,
+            )
+        else:
+            hint = _permission_hint() if _is_permission_error(exc) else ""
+            logger.exception(
+                "Google Sheets: не удалось записать покупку Спасибо (%s). %s",
+                exc,
+                hint,
+            )
         return False
 
 
