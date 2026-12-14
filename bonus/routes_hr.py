@@ -70,10 +70,11 @@ from bonus.models import (
     User,
 )
 from bonus.ledger import (
-    LEDGER_CHOICES,
+    TEMPLATE_LEDGER_CHOICES,
     ledger_is_single_use,
     ledger_needs_birth_date,
     parse_ledger_sheet,
+    resolve_ledger_for_template,
 )
 from bonus.present import (
     SUMMARY_PAGE_SIZE,
@@ -515,7 +516,6 @@ def issue_form(request: Request, db: Session = Depends(get_db), user: User = Dep
         templates=list_templates(db),
         colors=CARD_COLORS,
         media_url=media_url,
-        ledger_choices=LEDGER_CHOICES,
         weekday_choices=WEEKDAY_CHOICES,
     )
 
@@ -531,7 +531,6 @@ async def issue_submit(
     phone: str = Form(""),
     company: str = Form(""),
     birth_date: str = Form(""),
-    ledger_sheet: str = Form("employee"),
     nominal: str = Form(""),
     note: str = Form(""),
     expires_on: str = Form(""),
@@ -545,11 +544,8 @@ async def issue_submit(
     try:
         guard_csrf(request, csrf_token)
         form = await request.form()
-        try:
-            sheet = parse_ledger_sheet(ledger_sheet)
-        except ValueError as exc:
-            raise BonusError(str(exc)) from exc
         template = resolve_template(db, template_id)
+        sheet = resolve_ledger_for_template(template)
         part_drafts, segment, segment_name = _issue_part_drafts(
             db, form, segment_id=segment_id, template=template, nominal=nominal
         )
@@ -650,6 +646,7 @@ def design_page(request: Request, db: Session = Depends(get_db), user: User = De
         media_on_s3=s3_enabled(),
         partner_cities=partner_cities(),
         parse_partner_keys=parse_partner_keys,
+        template_ledger_choices=TEMPLATE_LEDGER_CHOICES,
     )
 
 
@@ -1171,6 +1168,61 @@ def settings_sheets_queue_status(
     )
 
 
+@router.post("/hr/settings/sheets-reclassify")
+def settings_sheets_reclassify(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin)),
+    csrf_token: str = Form(""),
+):
+    """Раскладывает шаблоны и карты по листам; правки таблицы — через очередь."""
+    from bonus.ledger_migrate import run_ledger_reclassify
+
+    try:
+        guard_csrf(request, csrf_token)
+    except BonusError as exc:
+        return JSONResponse({"ok": False, "message": exc.message}, status_code=400)
+
+    result = run_ledger_reclassify(db)
+    write_audit(
+        db,
+        actor=user,
+        action=AuditAction.sheets_reclassify,
+        summary=(
+            f"Шаблоны {result.templates_updated}, карты {result.certificates_updated}, "
+            f"очередь {result.sheets_queued}"
+        ),
+        target_type="sheets",
+        detail="settings_sheets_reclassify",
+    )
+    message = (
+        f"Готово: шаблонов обновлено {result.templates_updated}, "
+        f"карт перенесено в БД {result.certificates_updated}, "
+        f"в очередь Sheets {result.sheets_queued}. "
+        "Таблица правится фоном с паузами (квота Google ~60 write/min)."
+    )
+    if result.worksheets_created:
+        message += " Созданы вкладки: " + ", ".join(result.worksheets_created) + "."
+    if result.errors:
+        message += " Замечания: " + "; ".join(result.errors[:5])
+    ok = not result.errors or result.certificates_updated > 0 or result.templates_updated > 0
+    return JSONResponse(
+        {
+            "ok": ok,
+            "message": message,
+            "data": {
+                "templates_updated": result.templates_updated,
+                "certificates_updated": result.certificates_updated,
+                "sheets_queued": result.sheets_queued,
+                "misplaced_removed": result.misplaced_removed,
+                "worksheets_created": list(result.worksheets_created),
+                "errors": list(result.errors),
+            },
+        },
+        status_code=200 if ok else 400,
+    )
+
+
 @router.post("/hr/settings/sheets-dedupe")
 def settings_sheets_dedupe(
     request: Request,
@@ -1398,6 +1450,7 @@ async def template_create(
     segment_id: int = Form(0),
     segment2_id: int = Form(0),
     hide_holder: str = Form("0"),
+    ledger_sheet: str = Form(""),
     image: UploadFile = File(...),
     logo: UploadFile | None = File(None),
     csrf_token: str = Form(""),
@@ -1430,6 +1483,7 @@ async def template_create(
             segment2_id=segment2_id or None,
             hide_holder=hide_holder == "1",
             partner_keys=partner_keys,
+            ledger_sheet=ledger_sheet,
         )
     except BonusError as exc:
         flash(request, exc.message, "bad")
@@ -1451,6 +1505,7 @@ async def template_update(
     segment_id: int = Form(0),
     segment2_id: int = Form(0),
     hide_holder: str = Form("0"),
+    ledger_sheet: str = Form(""),
     image: UploadFile | None = File(None),
     logo: UploadFile | None = File(None),
     csrf_token: str = Form(""),
@@ -1487,6 +1542,7 @@ async def template_update(
             segment2_id=segment2_id or None,
             hide_holder=hide_holder == "1",
             partner_keys=partner_keys,
+            ledger_sheet=ledger_sheet,
             filename=filename,
             payload=payload,
             content_type=content_type,

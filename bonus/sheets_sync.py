@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from bonus.config import get_settings
 from bonus.ledger import (
+    CERTIFICATE_LEDGER_SHEETS,
     LedgerSheet,
     ledger_headers,
     ledger_is_single_use,
@@ -96,30 +97,32 @@ def sync_certificate_issued(
         return False
     try:
         kind = parse_ledger_sheet(certificate.ledger_sheet)
-        worksheet = _worksheet(kind)
-        row_index = _ensure_certificate_row(
-            worksheet,
-            kind,
-            certificate,
-            holder,
-            segment_name=segment_name,
-        )
-        _write_profile_columns(
-            worksheet,
-            kind,
-            row_index,
-            certificate,
-            holder,
-            segment_name=segment_name,
-        )
-        _paint_certificate_row(
-            worksheet,
-            kind,
-            row_index,
-            certificate,
-            usages=[],
-            expired=False,
-        )
+        if not _is_profile_ledger(kind):
+            logger.info(
+                "Google Sheets: выпуск %s пропущен — лист «%s» не для профилей карт",
+                certificate.public_number,
+                ledger_title(kind),
+            )
+            return True
+        with _SHEETS_WRITE_LOCK:
+            worksheet = _worksheet(kind)
+            row_index = _ensure_certificate_row(
+                worksheet,
+                kind,
+                certificate,
+                holder,
+                segment_name=segment_name,
+            )
+            _flush_certificate_row(
+                worksheet,
+                kind,
+                row_index,
+                certificate,
+                holder,
+                segment_name=segment_name,
+                usages=[],
+                expired=False,
+            )
         logger.info(
             "Google Sheets: выпуск %s → лист «%s», строка %s",
             certificate.public_number,
@@ -190,6 +193,10 @@ def sync_certificates_issued_batch(items: list[SheetIssuedItem]) -> SheetBatchRe
                 "Google Sheets: неизвестный лист учёта у %s",
                 item.certificate.public_number,
             )
+            continue
+        if not _is_profile_ledger(kind):
+            skipped += 1
+            ok_ids.append(item.certificate.id)
             continue
         grouped.setdefault(kind, []).append(item)
     for kind, group in grouped.items():
@@ -306,7 +313,7 @@ def dedupe_all_ledger_sheets() -> SheetDedupeResult:
     per_sheet: list[tuple[str, int]] = []
     errors: list[str] = []
     total = 0
-    kinds = list(LedgerSheet)
+    kinds = sorted(CERTIFICATE_LEDGER_SHEETS, key=lambda item: item.value)
     with _SHEETS_WRITE_LOCK:
         for index, kind in enumerate(kinds):
             title = ledger_title(kind)
@@ -356,6 +363,8 @@ def sync_certificate_usage(
         return False
     try:
         kind = parse_ledger_sheet(certificate.ledger_sheet)
+        if not _is_profile_ledger(kind):
+            return True
         with _SHEETS_WRITE_LOCK:
             worksheet = _worksheet(kind)
             row_index = _ensure_certificate_row(
@@ -365,60 +374,31 @@ def sync_certificate_usage(
                 holder,
                 segment_name=segment_name,
             )
-            _write_profile_columns(
+            _flush_certificate_row(
                 worksheet,
                 kind,
                 row_index,
                 certificate,
                 holder,
                 segment_name=segment_name,
-            )
-            date_col, amount_col, place_col = _usage_columns(kind)
-            if expired:
-                _set_cell(worksheet, row_index, date_col, _EXPIRED_MARK)
-                _set_cell(
-                    worksheet, row_index, amount_col, format_money_plain(certificate.balance)
-                )
-                _paint_certificate_row(
-                    worksheet,
-                    kind,
-                    row_index,
-                    certificate,
-                    usages=usages,
-                    expired=True,
-                )
-                logger.info(
-                    "Google Sheets: %s помечена «истек» на листе «%s»",
-                    certificate.public_number,
-                    worksheet.title,
-                )
-                return True
-            _write_usage_columns(
-                worksheet,
-                kind,
-                row_index,
-                date_col,
-                amount_col,
-                place_col,
-                usages,
-                remaining_kopecks=certificate.balance,
-            )
-            _paint_certificate_row(
-                worksheet,
-                kind,
-                row_index,
-                certificate,
                 usages=usages,
-                expired=False,
+                expired=expired,
             )
-        logger.info(
-            "Google Sheets: %s — %s списаний на листе «%s», строка %s, остаток %s",
-            certificate.public_number,
-            len(usages),
-            worksheet.title,
-            row_index,
-            certificate.balance,
-        )
+        if expired:
+            logger.info(
+                "Google Sheets: %s помечена «истек» на листе «%s»",
+                certificate.public_number,
+                worksheet.title,
+            )
+        else:
+            logger.info(
+                "Google Sheets: %s — %s списаний на листе «%s», строка %s, остаток %s",
+                certificate.public_number,
+                len(usages),
+                worksheet.title,
+                row_index,
+                certificate.balance,
+            )
         return True
     except Exception as exc:
         hint = _permission_hint() if _is_permission_error(exc) else ""
@@ -440,9 +420,53 @@ def sync_certificate_usage(
 
 
 def _is_permission_error(exc: BaseException) -> bool:
-    """Google ответил 403 / нет прав на таблицу."""
+    """Google ответил 403 / нет прав на таблицу (не путать с квотой 429)."""
+    if _is_quota_error(exc):
+        return False
     text = str(exc).casefold()
-    return "403" in text or "permission" in text or "не удалось создать вкладку" in text
+    return "403" in text or "permission_denied" in text or "the caller does not have permission" in text
+
+
+def append_spasibo_purchase(
+    *,
+    purchase_title: str,
+    purchased_on: date,
+    quantity: int,
+    card_number: str,
+    holder_name: str,
+) -> bool:
+    """Дописывает строку покупки бонусов Спасибо на отдельный лист."""
+    if not sheets_enabled():
+        logger.warning(
+            "Google Sheets: покупка Спасибо не записана — нет spreadsheet id или ключа SA"
+        )
+        return False
+    try:
+        kind = LedgerSheet.spasibo_purchases
+        with _SHEETS_WRITE_LOCK:
+            worksheet = _worksheet(kind)
+            row = [
+                (purchase_title or "Начисление бонусов Спасибо").strip()[:200],
+                format_date(purchased_on),
+                str(max(0, int(quantity))),
+                (card_number or "").strip(),
+                (holder_name or "").strip(),
+            ]
+            _append_row(worksheet, row)
+        logger.info(
+            "Google Sheets: покупка Спасибо %s ×%s → «%s»",
+            card_number,
+            quantity,
+            ledger_title(kind),
+        )
+        return True
+    except Exception as exc:
+        logger.exception(
+            "Google Sheets: не удалось записать покупку Спасибо (%s). %s",
+            exc,
+            _permission_hint() if _is_permission_error(exc) else "",
+        )
+        return False
 
 
 def delete_certificate_row(public_number: str, ledger_sheet: str) -> bool:
@@ -455,6 +479,8 @@ def delete_certificate_row(public_number: str, ledger_sheet: str) -> bool:
         return False
     try:
         kind = parse_ledger_sheet(ledger_sheet)
+        if not _is_profile_ledger(kind):
+            return True
         with _SHEETS_WRITE_LOCK:
             worksheet = _worksheet(kind)
             row_index = _find_row(worksheet, public_number)
@@ -544,15 +570,81 @@ def _row_from_append_response(response: Any) -> int | None:
     return int(digits) if digits.isdigit() else None
 
 
-def _write_balance_cell(
+def _flush_certificate_row(
     worksheet: Any,
     kind: LedgerSheet,
     row_index: int,
-    remaining_kopecks: int,
+    certificate: Certificate,
+    holder: User,
+    *,
+    segment_name: str,
+    usages: list[SheetUsageEntry],
+    expired: bool,
 ) -> None:
-    """Пишет текущий остаток бонусов в колонку «Сумма» использования."""
-    _, amount_col, _ = _usage_columns(kind)
-    _set_cell(worksheet, row_index, amount_col, format_money_plain(remaining_kopecks))
+    """Пишет всю строку карты одним update + один format (экономия write-квоты)."""
+    row = _build_full_row(
+        kind,
+        certificate,
+        holder,
+        segment_name=segment_name,
+        usages=usages,
+        expired=expired,
+    )
+    _update_row_values(worksheet, kind, row_index, row)
+    _paint_certificate_row(
+        worksheet,
+        kind,
+        row_index,
+        certificate,
+        usages=usages,
+        expired=expired,
+    )
+
+
+def _build_full_row(
+    kind: LedgerSheet,
+    certificate: Certificate,
+    holder: User,
+    *,
+    segment_name: str,
+    usages: list[SheetUsageEntry],
+    expired: bool,
+) -> list[str]:
+    """Собирает значения всех колонок листа для одной карты."""
+    row = _issue_row(kind, certificate, holder, segment_name=segment_name)
+    date_col, amount_col, place_col = _usage_columns(kind)
+    balance = format_money_plain(certificate.balance)
+    if expired:
+        row[date_col - 1] = _EXPIRED_MARK
+        row[amount_col - 1] = balance
+        return row
+    if not usages:
+        row[date_col - 1] = ""
+        row[amount_col - 1] = balance
+        row[place_col - 1] = ""
+        return row
+    if ledger_is_single_use(kind):
+        last = usages[-1]
+        row[date_col - 1] = format_date(last.used_on)
+        row[amount_col - 1] = balance
+        row[place_col - 1] = _usage_place_label(last)
+        return row
+    row[date_col - 1] = ", ".join(format_date(item.used_on) for item in usages)
+    row[amount_col - 1] = balance
+    row[place_col - 1] = ", ".join(_usage_place_label(item) for item in usages)
+    return row
+
+
+def _update_row_values(
+    worksheet: Any,
+    kind: LedgerSheet,
+    row_index: int,
+    row: list[str],
+) -> None:
+    """Один write request на всю строку вместо update_cell по ячейкам."""
+    last_col = _column_letter(len(ledger_headers(kind)))
+    a1 = f"A{row_index}:{last_col}{row_index}"
+    worksheet.update(values=[row], range_name=a1, value_input_option="USER_ENTERED")
 
 
 def _paint_certificate_row(
@@ -602,71 +694,6 @@ def _column_letter(index: int) -> str:
     return letters
 
 
-def _write_profile_columns(
-    worksheet: Any,
-    kind: LedgerSheet,
-    row_index: int,
-    certificate: Certificate,
-    holder: User,
-    *,
-    segment_name: str,
-) -> None:
-    """Обновляет поля карты в строке (ФИО, срок, номинал, остаток и т.д.)."""
-    headers = ledger_headers(kind)
-    expires = format_date(certificate.expires_on) if certificate.expires_on else ""
-    birth = format_date(certificate.birth_date) if certificate.birth_date else ""
-    reason = (segment_name or "").strip()
-    values: dict[str, str] = {
-        "ФИО Сотрудника": holder.full_name.strip(),
-        "ФИО": holder.full_name.strip(),
-        "ООО": (certificate.company or "").strip(),
-        "Ресторан/офис": (holder.department or "").strip(),
-        "Должность": (holder.job_title or "").strip(),
-        "повод/бартер": reason,
-        "повод": reason,
-        "сегмент": reason,
-        "срок действия до": expires,
-        "Дата рождения": birth,
-        "Сумма сертификата": format_money_plain(certificate.nominal),
-        "Комментарии": (certificate.note or "").strip(),
-    }
-    for index, header in enumerate(headers, start=1):
-        if header not in values:
-            continue
-        _set_cell(worksheet, row_index, index, values[header])
-    _write_balance_cell(worksheet, kind, row_index, certificate.balance)
-
-
-def _write_usage_columns(
-    worksheet: Any,
-    kind: LedgerSheet,
-    row_index: int,
-    date_col: int,
-    amount_col: int,
-    place_col: int,
-    usages: list[SheetUsageEntry],
-    *,
-    remaining_kopecks: int,
-) -> None:
-    """Перезаписывает даты, остаток и ресторан/заказ по журналу списаний."""
-    if not usages:
-        _set_cell(worksheet, row_index, date_col, "")
-        _set_cell(worksheet, row_index, amount_col, format_money_plain(remaining_kopecks))
-        _set_cell(worksheet, row_index, place_col, "")
-        return
-    if ledger_is_single_use(kind):
-        last = usages[-1]
-        _set_cell(worksheet, row_index, date_col, format_date(last.used_on))
-        _set_cell(worksheet, row_index, amount_col, format_money_plain(remaining_kopecks))
-        _set_cell(worksheet, row_index, place_col, _usage_place_label(last))
-        return
-    dates = ", ".join(format_date(item.used_on) for item in usages)
-    places = ", ".join(_usage_place_label(item) for item in usages)
-    _set_cell(worksheet, row_index, date_col, dates)
-    _set_cell(worksheet, row_index, amount_col, format_money_plain(remaining_kopecks))
-    _set_cell(worksheet, row_index, place_col, places)
-
-
 def _usage_place_label(entry: SheetUsageEntry) -> str:
     """Ресторан и заказ одной фразой для ячейки подборки."""
     place = (entry.restaurant or "").strip()
@@ -680,21 +707,28 @@ def _usage_place_label(entry: SheetUsageEntry) -> str:
     return "—"
 
 
+def _is_profile_ledger(kind: LedgerSheet) -> bool:
+    """Листы с профилем карты (номер в A + колонки использования)."""
+    return kind in {
+        LedgerSheet.barter,
+        LedgerSheet.thanks,
+        LedgerSheet.gift_birthday,
+        LedgerSheet.birthday,
+        LedgerSheet.employee,
+    }
+
+
 def ensure_ledger_worksheets() -> list[str]:
-    """Создаёт вкладки с заголовками, если их ещё нет. Для ручной проверки."""
+    """Создаёт только отсутствующие вкладки. Существующие заголовки не переписывает."""
     created: list[str] = []
+    book = _spreadsheet()
     for kind in LedgerSheet:
         title = ledger_title(kind)
-        worksheet = _worksheet(kind)
-        headers = list(ledger_headers(kind))
-        existing = worksheet.row_values(1)
-        if existing != headers:
-            if existing:
-                worksheet.delete_rows(1)
-            worksheet.insert_row(headers, 1)
-            created.append(title)
-        elif title not in created:
-            created.append(title)
+        if _find_worksheet(book, title) is not None:
+            continue
+        _create_ledger_worksheet(book, kind)
+        created.append(title)
+        time.sleep(1.5)
     return created
 
 
@@ -925,25 +959,7 @@ def _worksheet(kind: LedgerSheet) -> Any:
     book = _spreadsheet()
     worksheet = _find_worksheet(book, title)
     if worksheet is None:
-        existing = _worksheet_titles(book)
-        if existing:
-            raise RuntimeError(
-                f"Лист «{title}» не найден. В таблице есть: {existing}. "
-                "Переименуйте вкладку или выберите другой лист учёта при выпуске. "
-                f"{_permission_hint()}"
-            )
-        try:
-            worksheet = book.add_worksheet(
-                title=title,
-                rows=2000,
-                cols=len(ledger_headers(kind)),
-            )
-        except Exception as exc:
-            raise RuntimeError(
-                f"Пустая таблица: не удалось создать лист «{title}»: {exc}. "
-                f"{_permission_hint()}"
-            ) from exc
-        worksheet.append_row(list(ledger_headers(kind)), value_input_option="USER_ENTERED")
+        worksheet = _create_ledger_worksheet(book, kind)
         _WORKSHEET_CACHE[title] = (worksheet, time.monotonic())
         return worksheet
     headers = list(ledger_headers(kind))
@@ -955,6 +971,30 @@ def _worksheet(kind: LedgerSheet) -> Any:
         if len(current) == 0:
             worksheet.update("A1", [headers])
     _WORKSHEET_CACHE[title] = (worksheet, time.monotonic())
+    return worksheet
+
+
+def _create_ledger_worksheet(book: Any, kind: LedgerSheet) -> Any:
+    """Создаёт отсутствующую вкладку с заголовками (даже если другие листы уже есть)."""
+    title = ledger_title(kind)
+    try:
+        worksheet = book.add_worksheet(
+            title=title,
+            rows=2000,
+            cols=len(ledger_headers(kind)),
+        )
+    except Exception as exc:
+        if _is_quota_error(exc):
+            raise RuntimeError(
+                f"Квота Google Sheets: не удалось создать лист «{title}». "
+                "Повторите позже — очередь продолжит сама."
+            ) from exc
+        hint = f" {_permission_hint()}" if _is_permission_error(exc) else ""
+        raise RuntimeError(
+            f"Не удалось создать лист «{title}»: {exc}.{hint}"
+        ) from exc
+    worksheet.append_row(list(ledger_headers(kind)), value_input_option="USER_ENTERED")
+    logger.info("Google Sheets: создан лист «%s»", title)
     return worksheet
 
 

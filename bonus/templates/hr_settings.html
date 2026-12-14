@@ -346,6 +346,12 @@
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <button class="btn" type="submit" id="admin-sheets-submit">Синхронизировать с Google Таблицей</button>
     </form>
+    <form id="admin-sheets-reclassify-form" class="design-create" style="margin-top: 12px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button class="btn" type="submit" id="admin-sheets-reclassify-submit">Разложить карты по листам</button>
+      <p class="muted design-hint">Сотрудник / комбо → «карты сотрудников», ДР → свои листы, остальное → бартер; недостающие вкладки создаст сам. Перенос строк — только через очередь под квоту Google.</p>
+    </form>
+    <p id="admin-sheets-reclassify-status" class="muted" aria-live="polite"></p>
     <form id="admin-sheets-dedupe-form" class="design-create" style="margin-top: 12px;">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <button class="btn" type="submit" id="admin-sheets-dedupe-submit">Удалить дубли номеров в таблице</button>
@@ -617,6 +623,43 @@
     });
 
     pollQueue(null, null, false).catch(function () {});
+  }
+
+  var reclassifyForm = document.getElementById("admin-sheets-reclassify-form");
+  if (reclassifyForm) {
+    var reclassifyBtn = document.getElementById("admin-sheets-reclassify-submit");
+    var reclassifyStatus = document.getElementById("admin-sheets-reclassify-status");
+    reclassifyForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (reclassifyBtn) reclassifyBtn.disabled = true;
+      if (reclassifyStatus) {
+        reclassifyStatus.textContent = "Раскладываю шаблоны и карты по листам…";
+      }
+      fetch("/hr/settings/sheets-reclassify", {
+        method: "POST",
+        body: new FormData(reclassifyForm),
+        credentials: "same-origin",
+      })
+        .then(function (response) {
+          return response.json().then(function (data) {
+            return { ok: response.ok, data: data };
+          });
+        })
+        .then(function (result) {
+          if (reclassifyStatus) {
+            reclassifyStatus.textContent = (result.data && result.data.message) || (result.ok ? "Готово" : "Ошибка");
+          }
+          if (result.ok) {
+            pollQueue(null, null, false).catch(function () {});
+          }
+        })
+        .catch(function (err) {
+          if (reclassifyStatus) reclassifyStatus.textContent = err.message || "Ошибка сети";
+        })
+        .finally(function () {
+          if (reclassifyBtn) reclassifyBtn.disabled = false;
+        });
+    });
   }
 
   var dedupeForm = document.getElementById("admin-sheets-dedupe-form");

@@ -172,6 +172,14 @@
           <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
           <span class="switch-copy">Скрыть ФИО и тип на карточке</span>
         </label>
+        <label class="field">Лист учёта в Google Таблице
+          <select name="ledger_sheet">
+            {% for value, title in template_ledger_choices %}
+            <option value="{{ value }}" {% if value == 'employee' %}selected{% endif %}>{{ title }}</option>
+            {% endfor %}
+          </select>
+          <p class="muted design-hint">При выпуске карта попадёт на этот лист автоматически.</p>
+        </label>
         {% with selected_partner_keys=[] %}
           {% include "_partner_picker.html" %}
         {% endwith %}
@@ -242,6 +250,14 @@
                 <input type="checkbox" name="hide_holder" value="1" {% if item.hide_holder %}checked{% endif %}>
                 <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
                 <span class="switch-copy">Скрыть ФИО и тип на карточке</span>
+              </label>
+              <label class="field">Лист учёта в Google Таблице
+                <select name="ledger_sheet">
+                  {% set current_ledger = item.ledger_sheet or 'employee' %}
+                  {% for value, title in template_ledger_choices %}
+                  <option value="{{ value }}" {% if value == current_ledger %}selected{% endif %}>{{ title }}</option>
+                  {% endfor %}
+                </select>
               </label>
               {% with selected_partner_keys=parse_partner_keys(item.partner_keys) %}
                 {% include "_partner_picker.html" %}

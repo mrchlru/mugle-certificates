@@ -342,8 +342,10 @@ def save_template(
     segment2_id: int | None = None,
     hide_holder: bool = False,
     partner_keys: list[str] | None = None,
+    ledger_sheet: str = "",
 ) -> CardTemplate:
     """Сохраняет баннер; без логотипа на карточке будет дефолтный."""
+    from bonus.ledger import parse_template_ledger_sheet
     from bonus.partners import dump_partner_keys
 
     cleaned = " ".join(name.split()) or Path(filename).stem or "Шаблон"
@@ -352,6 +354,7 @@ def save_template(
     if logo_payload:
         logo_path = _store_logo_upload(logo_filename, logo_payload, logo_content_type)
     primary, secondary = _template_segments(db, segment_id, segment2_id)
+    sheet = parse_template_ledger_sheet(ledger_sheet, template_name=cleaned)
     template = CardTemplate(
         name=cleaned[:120],
         image_path=banner_path,
@@ -362,6 +365,7 @@ def save_template(
         discount_percent=normalize_discount(discount_percent),
         hide_holder=hide_holder,
         partner_keys=dump_partner_keys(partner_keys or []),
+        ledger_sheet=sheet.value,
         is_active=True,
         is_deleted=False,
     )
@@ -421,6 +425,7 @@ def update_template(
     segment2_id: int | None = None,
     hide_holder: bool = False,
     partner_keys: list[str] | None = None,
+    ledger_sheet: str = "",
     filename: str = "",
     payload: bytes | None = None,
     content_type: str = "",
@@ -429,6 +434,7 @@ def update_template(
     logo_content_type: str = "",
 ) -> CardTemplate:
     """Меняет название, цвет, сегмент(ы), скрытие владельца и при необходимости баннер/логотип."""
+    from bonus.ledger import parse_template_ledger_sheet
     from bonus.partners import dump_partner_keys
 
     if template.is_deleted:
@@ -436,10 +442,13 @@ def update_template(
     cleaned = " ".join(name.split()) or template.name
     if len(cleaned) < 1:
         raise BonusError("Укажите название шаблона")
+    old_ledger = (template.ledger_sheet or "").strip()
+    sheet = parse_template_ledger_sheet(ledger_sheet, template_name=cleaned)
     template.name = cleaned[:120]
     template.discount_percent = normalize_discount(discount_percent)
     template.color = normalize_color(color or "#00A8A8")
     template.hide_holder = hide_holder
+    template.ledger_sheet = sheet.value
     if partner_keys is not None:
         template.partner_keys = dump_partner_keys(partner_keys)
     primary, secondary = _template_segments(db, segment_id, segment2_id)
@@ -456,13 +465,60 @@ def update_template(
         old_logo = template.logo_path or ""
         template.logo_path = stored_logo
     _sync_certificates_to_template_look(db, template)
+    moves: list[tuple[int, str, str]] = []
+    if old_ledger != sheet.value:
+        moves = _reassign_certificates_ledger(db, template, old_ledger=old_ledger)
     db.commit()
     db.refresh(template)
+    if moves:
+        from bonus.sheets_queue import enqueue_certificate_relocate
+
+        for certificate_id, public_number, previous in moves:
+            enqueue_certificate_relocate(
+                db,
+                certificate_id,
+                public_number=public_number,
+                old_ledger=previous,
+            )
     if old_banner and old_banner != template.image_path:
         delete_template_object(old_banner)
     if old_logo and old_logo != template.logo_path:
         delete_template_object(old_logo)
     return template
+
+
+def _reassign_certificates_ledger(
+    db: Session,
+    template: CardTemplate,
+    *,
+    old_ledger: str,
+) -> list[tuple[int, str, str]]:
+    """Меняет лист учёта у карт шаблона.
+
+    Возвращает кортежи (id, номер, старый лист) для очереди relocate.
+    """
+    from bonus.models import Certificate
+    from sqlalchemy import select
+
+    rows = db.scalars(
+        select(Certificate).where(
+            Certificate.template_id == template.id,
+            Certificate.is_deleted.is_(False),
+        )
+    ).all()
+    if not rows:
+        return []
+    target = (template.ledger_sheet or "").strip()
+    moves: list[tuple[int, str, str]] = []
+    for certificate in rows:
+        current = (certificate.ledger_sheet or "").strip()
+        if current == target:
+            continue
+        previous = current or old_ledger
+        certificate.ledger_sheet = target
+        if previous and previous != target:
+            moves.append((certificate.id, certificate.public_number, previous))
+    return moves
 
 
 def _sync_certificates_to_template_look(db: Session, template: CardTemplate) -> None:
