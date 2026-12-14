@@ -1120,14 +1120,19 @@ def settings_sheets_sync(
             status_code=400,
         )
 
+    from bonus.sheets_queue import enqueue_missing_spasibo_purchases
+
     ids = list_active_certificate_ids(db)
     queued = enqueue_certificates_for_sheets(db, ids)
+    spasibo_queued = enqueue_missing_spasibo_purchases(db)
     stats = queue_stats(db)
     write_audit(
         db,
         actor=user,
         action=AuditAction.import_rows,
-        summary=f"Sheets очередь: поставлено {queued} из {len(ids)} активных",
+        summary=(
+            f"Sheets очередь: карт {queued}/{len(ids)}, покупок Спасибо {spasibo_queued}"
+        ),
         target_type="sheets",
         detail="settings_sheets_sync",
     )
@@ -1135,13 +1140,20 @@ def settings_sheets_sync(
         {
             "ok": True,
             "queued": queued,
+            "spasibo_queued": spasibo_queued,
             "total": len(ids),
             "pending": stats["pending"],
             "done": stats["done"],
             "failed": stats["failed"],
             "message": (
-                f"В очередь: {queued}. Фоновый воркер дописывает пачками "
-                f"(сейчас pending {stats['pending']})."
+                f"В очередь: карт {queued}, покупок Спасибо {spasibo_queued}. "
+                f"Воркер пишет фоном (pending {stats['pending']}"
+                + (
+                    f", из них Спасибо {stats.get('spasibo_pending', 0)}"
+                    if stats.get("spasibo_pending")
+                    else ""
+                )
+                + ")."
             ),
         }
     )

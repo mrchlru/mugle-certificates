@@ -297,8 +297,15 @@ def redeem_bonus_for_spasibo(
     if tx is not None:
         tx.order_ref = marker
         db.commit()
+        db.refresh(tx)
+        _enqueue_spasibo_purchase_row(
+            db,
+            certificate,
+            transaction=tx,
+            bonus_amount_rub=bonus_amount_rub,
+            title=text,
+        )
     db.refresh(certificate)
-    _append_spasibo_purchase_row(db, certificate, bonus_amount_rub=bonus_amount_rub, title=text)
     return certificate.balance, False
 
 
@@ -420,23 +427,26 @@ def _idempotency_marker(key: str) -> str:
     return f"spasibo:{cleaned}"
 
 
-def _append_spasibo_purchase_row(
+def _enqueue_spasibo_purchase_row(
     db: Session,
     certificate: Certificate,
     *,
+    transaction: Transaction,
     bonus_amount_rub: int,
     title: str,
 ) -> None:
-    """Пишет покупку бонусов на лист «покупки Спасибо» (ошибки только в лог)."""
-    from bonus.sheets_sync import append_spasibo_purchase
-    from bonus.values import today_msk
+    """Ставит покупку в очередь листа «покупки Спасибо» (с ретраями при квоте)."""
+    from bonus.sheets_queue import enqueue_spasibo_purchase
 
     holder = db.get(User, certificate.holder_id)
     holder_name = holder.full_name.strip() if holder is not None else ""
-    append_spasibo_purchase(
+    enqueue_spasibo_purchase(
+        db,
+        transaction_id=transaction.id,
+        certificate_id=certificate.id,
         purchase_title=title,
-        purchased_on=today_msk(),
-        quantity=bonus_amount_rub,
+        quantity_rub=bonus_amount_rub,
+        purchased_on=transaction.created_at,
         card_number=certificate.public_number,
         holder_name=holder_name,
     )

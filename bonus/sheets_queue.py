@@ -15,15 +15,23 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from bonus.db import open_session
-from bonus.models import Certificate, SheetsSyncJob, User
+from bonus.models import (
+    Certificate,
+    SheetsSyncJob,
+    SpasiboPurchaseSheetJob,
+    Transaction,
+    TxType,
+    User,
+)
 from bonus.sheets_sync import (
+    append_spasibo_purchase,
     delete_certificate_row,
     list_sheet_usages,
     sheets_credentials_error,
     sheets_enabled,
     sync_certificate_usage,
 )
-from bonus.values import today_msk
+from bonus.values import MSK, as_utc, today_msk
 
 logger = logging.getLogger("bonus.sheets_queue")
 
@@ -137,16 +145,118 @@ def _merge_ledger_list(raw: str, extra: str) -> list[str]:
     return items
 
 
+def enqueue_spasibo_purchase(
+    db: Session,
+    *,
+    transaction_id: int,
+    certificate_id: int,
+    purchase_title: str,
+    quantity_rub: int,
+    purchased_on: datetime | None = None,
+    card_number: str,
+    holder_name: str,
+) -> bool:
+    """Ставит строку покупки Спасибо в очередь (идемпотентно по transaction_id)."""
+    if transaction_id <= 0 or certificate_id <= 0:
+        return False
+    existing = db.scalar(
+        select(SpasiboPurchaseSheetJob).where(
+            SpasiboPurchaseSheetJob.transaction_id == transaction_id
+        )
+    )
+    now = _utcnow()
+    day = today_msk()
+    if purchased_on is not None:
+        day = as_utc(purchased_on).astimezone(MSK).date()
+    if existing is None:
+        db.add(
+            SpasiboPurchaseSheetJob(
+                transaction_id=transaction_id,
+                certificate_id=certificate_id,
+                purchase_title=(purchase_title or "")[:200],
+                quantity_rub=max(0, int(quantity_rub)),
+                purchased_on=day,
+                card_number=(card_number or "").strip()[:32],
+                holder_name=(holder_name or "").strip()[:200],
+                status="pending",
+                attempts=0,
+                last_error="",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        db.commit()
+        return True
+    if existing.status == "done":
+        return False
+    existing.status = "pending"
+    existing.purchase_title = (purchase_title or existing.purchase_title)[:200]
+    existing.quantity_rub = max(0, int(quantity_rub))
+    existing.purchased_on = day
+    existing.card_number = (card_number or existing.card_number).strip()[:32]
+    existing.holder_name = (holder_name or existing.holder_name).strip()[:200]
+    existing.attempts = 0
+    existing.last_error = ""
+    existing.updated_at = now
+    db.commit()
+    return True
+
+
+def enqueue_missing_spasibo_purchases(db: Session) -> int:
+    """Ставит в очередь все начисления Спасибо из журнала, которых ещё нет в очереди."""
+    rows = db.scalars(
+        select(Transaction).where(
+            Transaction.tx_type == TxType.credit,
+            Transaction.order_ref.like("spasibo:%"),
+        )
+    ).all()
+    if not rows:
+        return 0
+    existing_ids = {
+        int(value)
+        for value in db.scalars(select(SpasiboPurchaseSheetJob.transaction_id)).all()
+    }
+    queued = 0
+    for tx in rows:
+        if tx.id in existing_ids:
+            continue
+        certificate = db.get(Certificate, tx.certificate_id)
+        if certificate is None:
+            continue
+        holder = db.get(User, certificate.holder_id)
+        holder_name = holder.full_name.strip() if holder is not None else ""
+        if enqueue_spasibo_purchase(
+            db,
+            transaction_id=tx.id,
+            certificate_id=certificate.id,
+            purchase_title=(tx.comment or "Обмен спасибок (Спасибо → Teams Bonus)"),
+            quantity_rub=max(0, int(tx.amount)) // 100,
+            purchased_on=tx.created_at,
+            card_number=certificate.public_number,
+            holder_name=holder_name,
+        ):
+            queued += 1
+            existing_ids.add(tx.id)
+    return queued
+
+
 def queue_stats(db: Session) -> dict[str, int]:
-    """Счётчики очереди для UI."""
+    """Счётчики очереди для UI (карты + покупки Спасибо)."""
     rows = db.execute(
         select(SheetsSyncJob.status, func.count()).group_by(SheetsSyncJob.status)
     ).all()
     counts = {str(status): int(count) for status, count in rows}
+    spasibo_rows = db.execute(
+        select(SpasiboPurchaseSheetJob.status, func.count()).group_by(
+            SpasiboPurchaseSheetJob.status
+        )
+    ).all()
+    spasibo_counts = {str(status): int(count) for status, count in spasibo_rows}
     return {
-        "pending": counts.get("pending", 0),
-        "done": counts.get("done", 0),
-        "failed": counts.get("failed", 0),
+        "pending": counts.get("pending", 0) + spasibo_counts.get("pending", 0),
+        "done": counts.get("done", 0) + spasibo_counts.get("done", 0),
+        "failed": counts.get("failed", 0) + spasibo_counts.get("failed", 0),
+        "spasibo_pending": spasibo_counts.get("pending", 0),
     }
 
 
@@ -212,46 +322,34 @@ def process_sheets_queue_once(limit: int = _BATCH_SIZE) -> dict[str, int]:
     written = 0
     errors = 0
     try:
-        jobs = list(
+        spasibo_jobs = list(
             db.scalars(
-                select(SheetsSyncJob)
-                .where(SheetsSyncJob.status == "pending")
-                .order_by(SheetsSyncJob.updated_at, SheetsSyncJob.id)
+                select(SpasiboPurchaseSheetJob)
+                .where(SpasiboPurchaseSheetJob.status == "pending")
+                .order_by(SpasiboPurchaseSheetJob.updated_at, SpasiboPurchaseSheetJob.id)
                 .limit(limit)
             ).all()
         )
-        if not jobs:
-            return {"written": 0, "skipped": 0, "errors": 0, "blocked": 0, "quota_wait": 0}
-
-        now = _utcnow()
-        for job in jobs:
-            if quota_hit:
-                break
-            kind = (job.job_kind or "sync").strip().lower()
-            if kind == "delete":
-                ok, retryable, err = _process_delete_job(job)
-            elif kind == "relocate":
-                ok, retryable, err = _process_relocate_job(db, job)
-            else:
-                ok, retryable, err = _process_sync_job(db, job)
-            job.attempts += 1
-            job.updated_at = now
-            if ok:
-                job.status = "done"
-                job.last_error = ""
-                written += 1
-            else:
-                job.last_error = (err or "Ошибка Google Sheets")[:500]
-                if job.attempts >= _MAX_ATTEMPTS or not retryable:
-                    job.status = "failed"
-                    errors += 1
-                else:
-                    job.status = "pending"
-                    quota_hit = retryable
-                    errors += 1
-            db.commit()
-            if not quota_hit and job.status == "done":
-                time.sleep(_SLEEP_BETWEEN_JOBS_SEC)
+        if spasibo_jobs:
+            written, errors, quota_hit = _run_spasibo_jobs(db, spasibo_jobs)
+        else:
+            jobs = list(
+                db.scalars(
+                    select(SheetsSyncJob)
+                    .where(SheetsSyncJob.status == "pending")
+                    .order_by(SheetsSyncJob.updated_at, SheetsSyncJob.id)
+                    .limit(limit)
+                ).all()
+            )
+            if not jobs:
+                return {
+                    "written": 0,
+                    "skipped": 0,
+                    "errors": 0,
+                    "blocked": 0,
+                    "quota_wait": 0,
+                }
+            written, errors, quota_hit = _run_certificate_jobs(db, jobs)
 
         if written or errors:
             logger.info(
@@ -268,6 +366,84 @@ def process_sheets_queue_once(limit: int = _BATCH_SIZE) -> dict[str, int]:
         }
     finally:
         db.close()
+
+
+def _run_spasibo_jobs(
+    db: Session,
+    jobs: list[SpasiboPurchaseSheetJob],
+) -> tuple[int, int, bool]:
+    """Пишет покупки Спасибо; возвращает (written, errors, quota_hit)."""
+    written = 0
+    errors = 0
+    quota_hit = False
+    now = _utcnow()
+    for job in jobs:
+        if quota_hit:
+            break
+        ok = append_spasibo_purchase(
+            purchase_title=job.purchase_title,
+            purchased_on=job.purchased_on,
+            quantity=job.quantity_rub,
+            card_number=job.card_number,
+            holder_name=job.holder_name,
+        )
+        job.attempts += 1
+        job.updated_at = now
+        if ok:
+            job.status = "done"
+            job.last_error = ""
+            written += 1
+            time.sleep(_SLEEP_BETWEEN_JOBS_SEC)
+        else:
+            job.last_error = "Квота Google Sheets — покупку Спасибо повторим позже"
+            if job.attempts >= _MAX_ATTEMPTS:
+                job.status = "failed"
+            else:
+                job.status = "pending"
+                quota_hit = True
+            errors += 1
+        db.commit()
+    return written, errors, quota_hit
+
+
+def _run_certificate_jobs(
+    db: Session,
+    jobs: list[SheetsSyncJob],
+) -> tuple[int, int, bool]:
+    """Обрабатывает sync/delete/relocate; возвращает (written, errors, quota_hit)."""
+    written = 0
+    errors = 0
+    quota_hit = False
+    now = _utcnow()
+    for job in jobs:
+        if quota_hit:
+            break
+        kind = (job.job_kind or "sync").strip().lower()
+        if kind == "delete":
+            ok, retryable, err = _process_delete_job(job)
+        elif kind == "relocate":
+            ok, retryable, err = _process_relocate_job(db, job)
+        else:
+            ok, retryable, err = _process_sync_job(db, job)
+        job.attempts += 1
+        job.updated_at = now
+        if ok:
+            job.status = "done"
+            job.last_error = ""
+            written += 1
+        else:
+            job.last_error = (err or "Ошибка Google Sheets")[:500]
+            if job.attempts >= _MAX_ATTEMPTS or not retryable:
+                job.status = "failed"
+                errors += 1
+            else:
+                job.status = "pending"
+                quota_hit = retryable
+                errors += 1
+        db.commit()
+        if not quota_hit and job.status == "done":
+            time.sleep(_SLEEP_BETWEEN_JOBS_SEC)
+    return written, errors, quota_hit
 
 
 def _process_delete_job(job: SheetsSyncJob) -> tuple[bool, bool, str]:
