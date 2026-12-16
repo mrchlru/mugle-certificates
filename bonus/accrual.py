@@ -34,6 +34,9 @@ _WEEKLY_BURN_PREFIX = "Сгорание остатка: еженедельно"
 def run_scheduled_accruals() -> tuple[int, bool]:
     """Окно 04:00 — начисления; с 23:59 — сгорание daily/weekly остатка.
 
+    В периоде блокировки: обнуляет остатки карт из области и не начисляет.
+    После окончания периода — догон текущих daily/weekly/monthly маркеров.
+
     Returns:
         (число обработанных частей/операций, удалось ли взять cluster lock).
     """
@@ -45,7 +48,8 @@ def run_scheduled_accruals() -> tuple[int, bool]:
         try:
             now = datetime.now(MSK)
             total = 0
-            if _accrual_window_open(now):
+            total += apply_lock_balance_writeoffs(db, now)
+            if _credit_accrual_due(db, now):
                 total += apply_daily_accruals(db, now)
                 total += apply_weekly_accruals(db, now)
                 total += apply_monthly_accruals(db, now)
@@ -62,12 +66,60 @@ def run_scheduled_accruals() -> tuple[int, bool]:
         db.close()
 
 
+def apply_lock_balance_writeoffs(db: Session, now: datetime | None = None) -> int:
+    """В активной блокировке обнуляет остатки карт из области (один раз на период)."""
+    from bonus.app_settings import get_app_settings
+    from bonus.debit_lock import (
+        certificate_in_active_lock,
+        lock_balance_writeoff_marker,
+        lock_window_active,
+    )
+
+    _ = now or datetime.now(MSK)
+    row = get_app_settings(db)
+    if not lock_window_active(row):
+        return 0
+    marker = lock_balance_writeoff_marker(row)
+    done = 0
+    for part, certificate in _parts_with_positive_balance(db):
+        if not certificate_in_active_lock(db, certificate):
+            continue
+        if not _burn_part_if_needed(db, part, certificate, marker):
+            continue
+        try:
+            burn_part_remainder(db, part, marker)
+        except BonusError as exc:
+            logger.warning(
+                "Пауза: списание остатка %s/%s пропущено: %s",
+                certificate.public_number,
+                part.segment_name,
+                exc.message,
+            )
+            continue
+        done += 1
+        logger.info(
+            "Пауза: списание остатка %s · %s",
+            certificate.public_number,
+            part.segment_name,
+        )
+    if done:
+        print(
+            f"Teams Bonus: пауза — списание остатка {done} частей ({marker})",
+            flush=True,
+        )
+    return done
+
+
 def apply_daily_accruals(db: Session, now: datetime | None = None) -> int:
     """В 04:00 МСК выставляет номинал ежедневным частям в выбранные дни."""
+    from bonus.debit_lock import certificate_accrual_paused
+
     moment = now or datetime.now(MSK)
     marker = _daily_marker(moment)
     done = 0
     for part, certificate in _parts_with_period(db, AccrualPeriod.daily):
+        if certificate_accrual_paused(db, certificate):
+            continue
         if not _part_accepts_daily(part, certificate, moment):
             continue
         if not _accrue_part_if_needed(db, part, certificate, TxType.credit, marker):
@@ -96,10 +148,14 @@ def apply_daily_accruals(db: Session, now: datetime | None = None) -> int:
 
 def apply_daily_burns(db: Session, now: datetime | None = None) -> int:
     """В 23:59 МСК сжигает неиспользованный остаток ежедневных частей (ланч)."""
+    from bonus.debit_lock import certificate_accrual_paused
+
     moment = now or datetime.now(MSK)
     marker = _daily_burn_marker(moment)
     done = 0
     for part, certificate in _parts_with_period(db, AccrualPeriod.daily):
+        if certificate_accrual_paused(db, certificate):
+            continue
         if certificate.expires_on is not None and certificate.expires_on < today_msk():
             continue
         if not _burn_part_if_needed(db, part, certificate, marker):
@@ -127,11 +183,15 @@ def apply_daily_burns(db: Session, now: datetime | None = None) -> int:
 
 def apply_weekly_accruals(db: Session, now: datetime | None = None) -> int:
     """Сброс к номиналу еженедельных частей (понедельник 04:00 МСК)."""
+    from bonus.debit_lock import certificate_accrual_paused
+
     moment = now or datetime.now(MSK)
     year, week = _iso_year_week(moment)
     marker = _weekly_marker(year, week)
     done = 0
     for part, certificate in _parts_with_period(db, AccrualPeriod.weekly):
+        if certificate_accrual_paused(db, certificate):
+            continue
         if not _part_accepts_weekly(certificate, moment):
             continue
         if not _accrue_part_if_needed(db, part, certificate, TxType.credit, marker):
@@ -168,11 +228,15 @@ def apply_weekly_burns(db: Session, now: datetime | None = None) -> int:
     """
     from bonus.weekdays import normalize_single_weekday
 
+    from bonus.debit_lock import certificate_accrual_paused
+
     moment = now or datetime.now(MSK)
     year, week = _iso_year_week(moment)
     marker = _weekly_burn_marker(year, week)
     done = 0
     for part, certificate in _parts_with_period(db, AccrualPeriod.weekly):
+        if certificate_accrual_paused(db, certificate):
+            continue
         if certificate.expires_on is not None and certificate.expires_on < today_msk():
             continue
         burn_day = int(normalize_single_weekday(part.accrual_days, default="5"))
@@ -207,10 +271,14 @@ def apply_weekly_burns(db: Session, now: datetime | None = None) -> int:
 
 def apply_monthly_accruals(db: Session, now: datetime | None = None) -> int:
     """Сброс к номиналу ежемесячных частей (1-е число 04:00 МСК)."""
+    from bonus.debit_lock import certificate_accrual_paused
+
     moment = now or datetime.now(MSK)
     marker = _monthly_marker(moment.year, moment.month)
     done = 0
     for part, certificate in _parts_with_period(db, AccrualPeriod.monthly):
+        if certificate_accrual_paused(db, certificate):
+            continue
         if not _part_accepts_monthly(certificate, moment):
             continue
         if not _accrue_part_if_needed(db, part, certificate, TxType.credit, marker):
@@ -274,6 +342,34 @@ def _parts_with_period(
     return [(part, certificate) for part, certificate in rows]
 
 
+def _parts_with_positive_balance(
+    db: Session,
+) -> list[tuple[CertificatePart, Certificate]]:
+    """Активные части с положительным остатком (для обнуления на паузе)."""
+    rows = db.execute(
+        select(CertificatePart, Certificate)
+        .join(Certificate, CertificatePart.certificate_id == Certificate.id)
+        .where(
+            CertificatePart.balance > 0,
+            Certificate.status == CertificateStatus.active,
+            Certificate.is_deleted.is_(False),
+        )
+        .order_by(CertificatePart.id)
+    ).all()
+    return [(part, certificate) for part, certificate in rows]
+
+
+def _credit_accrual_due(db: Session, now: datetime) -> bool:
+    """Обычное окно после 04:00 или догон сразу после снятия блокировки."""
+    from bonus.debit_lock import lock_catchup_due, lock_window_active
+
+    if lock_window_active(db=db):
+        return False
+    if _accrual_window_open(now):
+        return True
+    return lock_catchup_due(db, now)
+
+
 def _accrual_window_open(now: datetime) -> bool:
     """После 04:00 МСК можно (идемпотентно) начислять за сегодня / неделю / месяц."""
     return (now.hour, now.minute, now.second) >= (4, 0, 0)
@@ -300,8 +396,25 @@ def _weekly_burn_due(moment: datetime, burn_day: int) -> bool:
 
 
 def _seconds_until_next_job() -> float:
-    """Сон до ближайших 04:00 или 23:59 Europe/Moscow."""
+    """Сон до ближайших 04:00 или 23:59 Europe/Moscow.
+
+    В активной блокировке и в сутки догона после неё — чаще, чтобы быстрее
+    обнулить остатки / догнать начисления.
+    """
+    from bonus.app_settings import get_app_settings
+    from bonus.debit_lock import lock_catchup_due, lock_window_active
+    from bonus.db import open_session
+
     now = datetime.now(MSK)
+    db = open_session()
+    try:
+        row = get_app_settings(db)
+        if lock_window_active(row) or lock_catchup_due(db, now):
+            return 60.0
+    except Exception:
+        logger.exception("Не удалось оценить паузу догона автоначисления")
+    finally:
+        db.close()
     targets = [
         now.replace(hour=4, minute=0, second=0, microsecond=0),
         now.replace(hour=23, minute=59, second=0, microsecond=0),

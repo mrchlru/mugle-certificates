@@ -2480,7 +2480,11 @@ def export_unmark(
 def _render_settings(request: Request, db: Session, **extra):
     """Общий рендер страницы Настройки (кошельки, импорты, Sheets)."""
     from bonus.accrual_diag import daily_accrual_diagnostic
-    from bonus.debit_lock import format_msk_datetime_local, parse_id_csv
+    from bonus.debit_lock import (
+        debit_lock_status_label,
+        format_msk_datetime_local,
+        parse_id_csv,
+    )
     from bonus.login_guard import list_blocked_attempts
     from bonus.sheets_queue import queue_stats
     from bonus.sheets_sync import sheets_credentials_error
@@ -2494,6 +2498,7 @@ def _render_settings(request: Request, db: Session, **extra):
         wallet_buttons_enabled=wallet_buttons_enabled(db),
         wallet_pilot_enabled=wallet_access_controls_enabled(db),
         app_settings=settings_row,
+        debit_lock_status=debit_lock_status_label(db),
         debit_lock_starts_local=format_msk_datetime_local(
             getattr(settings_row, "debit_lock_starts_at", None)
         ),

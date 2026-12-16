@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from bonus.app_settings import get_app_settings
-from bonus.models import AppSettings, Certificate, CertificatePart
-from bonus.values import MSK
+from bonus.models import AppSettings, CardTemplate, Certificate, CertificatePart
+from bonus.values import MSK, as_utc
 
 
 def parse_id_csv(raw: str) -> list[int]:
@@ -51,10 +51,7 @@ def format_msk_datetime_local(value: datetime | None) -> str:
     """UTC/aware → значение для input[type=datetime-local] в МСК."""
     if value is None:
         return ""
-    if value.tzinfo is None:
-        local = value.replace(tzinfo=timezone.utc).astimezone(MSK)
-    else:
-        local = value.astimezone(MSK)
+    local = as_utc(value).astimezone(MSK)
     return local.strftime("%Y-%m-%dT%H:%M")
 
 
@@ -130,40 +127,140 @@ def search_certificates_for_debit_lock(db: Session, query: str) -> list[Certific
 
 def certificate_debit_locked(db: Session, certificate: Certificate) -> bool:
     """True, если сейчас списание с карты запрещено периодом блокировки."""
+    return certificate_in_active_lock(db, certificate)
+
+
+def certificate_accrual_paused(db: Session, certificate: Certificate) -> bool:
+    """True, если автоначисления/сгорания для карты на паузе из‑за блокировки."""
+    return certificate_in_active_lock(db, certificate)
+
+
+def certificate_in_active_lock(db: Session, certificate: Certificate) -> bool:
+    """Карта в активном окне блокировки и не в исключениях."""
     if bool(getattr(certificate, "debit_lock_exempt", False)):
         return False
     row = get_app_settings(db)
-    if not bool(getattr(row, "debit_lock_enabled", False)):
+    if not lock_window_active(row):
         return False
+    return _certificate_in_lock_scope(db, certificate, row)
+
+
+def lock_window_active(row: AppSettings | None = None, db: Session | None = None) -> bool:
+    """Включён ли период и попадает ли текущий момент в окно."""
+    settings = row
+    if settings is None:
+        if db is None:
+            return False
+        settings = get_app_settings(db)
+    if not bool(getattr(settings, "debit_lock_enabled", False)):
+        return False
+    starts = getattr(settings, "debit_lock_starts_at", None)
+    ends = getattr(settings, "debit_lock_ends_at", None)
+    if starts is None or ends is None:
+        return False
+    now = datetime.now(timezone.utc)
+    return as_utc(starts) <= now <= as_utc(ends)
+
+
+def lock_catchup_due(db: Session, now: datetime | None = None) -> bool:
+    """Нужен ли догон начислений после окончания периода блокировки."""
+    row = get_app_settings(db)
     starts = getattr(row, "debit_lock_starts_at", None)
     ends = getattr(row, "debit_lock_ends_at", None)
     if starts is None or ends is None:
         return False
-    now = datetime.now(timezone.utc)
-    start_utc = starts if starts.tzinfo else starts.replace(tzinfo=timezone.utc)
-    end_utc = ends if ends.tzinfo else ends.replace(tzinfo=timezone.utc)
-    if now < start_utc or now > end_utc:
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    else:
+        moment = moment.astimezone(timezone.utc)
+    end_utc = as_utc(ends)
+    if moment <= end_utc:
         return False
+    # Догон в сутки окончания и ещё сутки после — пока маркеры текущего периода не встанут.
+    end_local = end_utc.astimezone(MSK).date()
+    today_local = moment.astimezone(MSK).date()
+    return today_local <= end_local + timedelta(days=1)
+
+
+def lock_balance_writeoff_marker(row: AppSettings) -> str:
+    """Идемпотентный маркер обнуления остатка на период блокировки."""
+    starts = getattr(row, "debit_lock_starts_at", None)
+    if starts is None:
+        day = datetime.now(MSK).date().isoformat()
+    else:
+        day = as_utc(starts).astimezone(MSK).date().isoformat()
+    return f"Пауза: списание остатка {day}"
+
+
+def debit_lock_status_label(db: Session) -> str:
+    """Короткий статус периода для экрана настроек."""
+    row = get_app_settings(db)
+    if not bool(getattr(row, "debit_lock_enabled", False)):
+        return "Выключено"
+    starts = getattr(row, "debit_lock_starts_at", None)
+    ends = getattr(row, "debit_lock_ends_at", None)
+    if starts is None or ends is None:
+        return "Включено, но период не задан"
+    now = datetime.now(timezone.utc)
+    start_utc = as_utc(starts)
+    end_utc = as_utc(ends)
+    if now < start_utc:
+        return f"Запланировано с {_format_status_dt(start_utc)}"
+    if now > end_utc:
+        return f"Период закончился {_format_status_dt(end_utc)} — ждём догон начислений"
+    return f"Сейчас действует до {_format_status_dt(end_utc)}"
+
+
+def debit_lock_error_message() -> str:
+    """Текст ошибки для кассы / desk."""
+    return "Списание временно недоступно (период блокировки)"
+
+
+def _certificate_in_lock_scope(
+    db: Session,
+    certificate: Certificate,
+    row: AppSettings,
+) -> bool:
+    """Карта попадает под выбранные шаблоны и/или сегменты."""
     template_ids = set(parse_id_csv(getattr(row, "debit_lock_template_ids", "") or ""))
     segment_ids = set(parse_id_csv(getattr(row, "debit_lock_segment_ids", "") or ""))
     if not template_ids and not segment_ids:
         return False
     if template_ids and certificate.template_id in template_ids:
         return True
-    if segment_ids and certificate.segment_id in segment_ids:
+    scoped_segments = segment_ids | _segment_ids_for_templates(db, template_ids)
+    if not scoped_segments:
+        return False
+    if certificate.segment_id in scoped_segments:
         return True
-    if segment_ids:
-        part_hit = db.scalar(
-            select(CertificatePart.id).where(
-                CertificatePart.certificate_id == certificate.id,
-                CertificatePart.segment_id.in_(segment_ids),
-            ).limit(1)
+    part_hit = db.scalar(
+        select(CertificatePart.id)
+        .where(
+            CertificatePart.certificate_id == certificate.id,
+            CertificatePart.segment_id.in_(scoped_segments),
         )
-        if part_hit is not None:
-            return True
-    return False
+        .limit(1)
+    )
+    return part_hit is not None
 
 
-def debit_lock_error_message() -> str:
-    """Текст ошибки для кассы / desk."""
-    return "Списание временно недоступно (период блокировки)"
+def _segment_ids_for_templates(db: Session, template_ids: set[int]) -> set[int]:
+    """Сегменты выбранных шаблонов — чтобы ловить карты без template_id."""
+    if not template_ids:
+        return set()
+    rows = db.scalars(
+        select(CardTemplate).where(CardTemplate.id.in_(sorted(template_ids)))
+    ).all()
+    out: set[int] = set()
+    for template in rows:
+        if template.segment_id:
+            out.add(int(template.segment_id))
+        if template.segment2_id:
+            out.add(int(template.segment2_id))
+    return out
+
+
+def _format_status_dt(value: datetime) -> str:
+    """Дата/время статуса в МСК."""
+    return as_utc(value).astimezone(MSK).strftime("%d.%m.%Y %H:%M")

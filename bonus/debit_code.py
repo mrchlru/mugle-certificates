@@ -91,7 +91,11 @@ def handle_iiko_debit(
     plugin_features: str,
 ) -> IikoDebitResult | CodeRequiredResponse:
     """Маршрутизирует debit с учётом кода подтверждения."""
+    from bonus.debit_lock import certificate_debit_locked, debit_lock_error_message
+
     _expire_stale_challenges(db)
+    if certificate_debit_locked(db, certificate):
+        raise BonusError(debit_lock_error_message())
     spend = spend_amount_for_code(db, certificate, order_amount)
     if not should_require_debit_code(db, certificate, spend):
         return debit_for_iiko(
