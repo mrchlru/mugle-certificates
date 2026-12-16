@@ -81,6 +81,52 @@ def test_lock_writes_off_balance_and_skips_accrual() -> None:
     assert part.balance == 0
 
 
+def test_after_lock_restores_balance_without_accrual() -> None:
+    """ДР / без автоначисления: после паузы возвращается списанный остаток."""
+    from bonus.accrual import apply_lock_balance_restores
+
+    _fresh_db()
+    db = _db()
+    hr = _person(db, "hr", Role.hr)
+    segment = create_segment(db, "День рождения блок", AccrualPeriod.none)
+    issued = _issue_with_segment(db, hr, segment, 7_000_00)
+    cert = issued.certificate
+    parts = list_parts(db, cert.id)
+    part = parts[0]
+    part.accrual_period = AccrualPeriod.none
+    part.nominal = 7_000_00
+    part.balance = 7_000_00
+    db.commit()
+
+    now = datetime.now(timezone.utc)
+    save_debit_lock(
+        db,
+        enabled=True,
+        starts_at=now - timedelta(hours=2),
+        ends_at=now + timedelta(days=1),
+        template_ids=[],
+        segment_ids=[segment.id],
+    )
+    assert apply_lock_balance_writeoffs(db) == 1
+    db.refresh(part)
+    assert part.balance == 0
+
+    save_debit_lock(
+        db,
+        enabled=True,
+        starts_at=now - timedelta(hours=2),
+        ends_at=now - timedelta(minutes=1),
+        template_ids=[],
+        segment_ids=[segment.id],
+    )
+    moment = datetime.now(MSK).replace(hour=12, minute=0, second=0, microsecond=0)
+    restored = apply_lock_balance_restores(db, moment)
+    assert restored == 1
+    db.refresh(part)
+    assert part.balance == 7_000_00
+    assert apply_lock_balance_restores(db, moment) == 0
+
+
 def test_after_lock_catchup_accrues_and_syncs_marker() -> None:
     _fresh_db()
     db = _db()

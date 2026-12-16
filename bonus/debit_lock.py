@@ -163,7 +163,7 @@ def lock_window_active(row: AppSettings | None = None, db: Session | None = None
 
 
 def lock_catchup_due(db: Session, now: datetime | None = None) -> bool:
-    """Нужен ли догон начислений после окончания периода блокировки."""
+    """Нужен ли догон после окончания/снятия периода блокировки."""
     row = get_app_settings(db)
     starts = getattr(row, "debit_lock_starts_at", None)
     ends = getattr(row, "debit_lock_ends_at", None)
@@ -174,23 +174,34 @@ def lock_catchup_due(db: Session, now: datetime | None = None) -> bool:
         moment = moment.replace(tzinfo=timezone.utc)
     else:
         moment = moment.astimezone(timezone.utc)
-    end_utc = as_utc(ends)
-    if moment <= end_utc:
+    if lock_window_active(row):
         return False
-    # Догон в сутки окончания и ещё сутки после — пока маркеры текущего периода не встанут.
-    end_local = end_utc.astimezone(MSK).date()
+    start_utc = as_utc(starts)
+    if moment < start_utc:
+        return False
+    # После старта и вне окна: естественный конец или ручное «Разблокировать все».
+    end_utc = as_utc(ends)
     today_local = moment.astimezone(MSK).date()
-    return today_local <= end_local + timedelta(days=1)
+    deadline = max(end_utc, moment).astimezone(MSK).date() + timedelta(days=1)
+    return today_local <= deadline
 
 
 def lock_balance_writeoff_marker(row: AppSettings) -> str:
     """Идемпотентный маркер обнуления остатка на период блокировки."""
+    return f"Пауза: списание остатка {_lock_period_day(row)}"
+
+
+def lock_balance_restore_marker(row: AppSettings) -> str:
+    """Идемпотентный маркер возврата остатка после паузы (карты без автоначисления)."""
+    return f"Пауза: восстановление остатка {_lock_period_day(row)}"
+
+
+def _lock_period_day(row: AppSettings) -> str:
+    """Дата начала периода блокировки (МСК) для маркеров журнала."""
     starts = getattr(row, "debit_lock_starts_at", None)
     if starts is None:
-        day = datetime.now(MSK).date().isoformat()
-    else:
-        day = as_utc(starts).astimezone(MSK).date().isoformat()
-    return f"Пауза: списание остатка {day}"
+        return datetime.now(MSK).date().isoformat()
+    return as_utc(starts).astimezone(MSK).date().isoformat()
 
 
 def debit_lock_status_label(db: Session) -> str:
