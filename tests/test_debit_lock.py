@@ -75,3 +75,42 @@ def test_debit_lock_ignores_outside_window() -> None:
     )
     assert certificate_debit_locked(db, cert) is False
     assert cert.status == CertificateStatus.active
+
+
+def test_debit_lock_template_covers_segment_without_template_id() -> None:
+    """Выбранный шаблон блокирует карты своего сегмента даже без template_id."""
+    from bonus.models import CardTemplate
+
+    db = _db()
+    hr = _person(db, "hr", Role.hr)
+    manager = _person(db, "manager", Role.manager)
+    segment = create_segment(db, "Сотрудник блок", AccrualPeriod.none)
+    template = CardTemplate(
+        name="Карта сотрудника тест",
+        image_path="cards/test.png",
+        color="#00A8A8",
+        segment_id=segment.id,
+        is_active=True,
+        is_deleted=False,
+    )
+    db.add(template)
+    db.commit()
+    db.refresh(template)
+    issued = issue_certificate(db, _draft(80_000), hr)
+    cert = issued.certificate
+    cert.segment_id = segment.id
+    cert.template_id = None
+    db.commit()
+    now = datetime.now(timezone.utc)
+    save_debit_lock(
+        db,
+        enabled=True,
+        starts_at=now - timedelta(minutes=5),
+        ends_at=now + timedelta(days=1),
+        template_ids=[template.id],
+        segment_ids=[],
+    )
+    assert certificate_debit_locked(db, cert) is True
+    with pytest.raises(BonusError) as exc:
+        debit_certificate(db, cert, manager, 1000, "тест")
+    assert "блокировки" in exc.value.message.lower() or "недоступно" in exc.value.message.lower()
