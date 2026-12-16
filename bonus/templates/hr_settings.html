@@ -212,7 +212,8 @@
     <p class="muted" style="margin:0 0 8px">{{ debit_lock_status|default('Выключено') }}</p>
     <p class="muted" style="margin:0 0 12px">
       В периоде: списание на кассе недоступно, остаток обнуляется воркером, автоначисления не идут.
-      После окончания воркер догоняет начисления за текущий день/неделю/месяц и пишет строки в Google Sheets.
+      После окончания: карты с автоначислением получают текущий день/неделю/месяц;
+      ДР и прочие без автоначисления — возвращается списанный остаток. Затем строки уходят в Google Sheets.
     </p>
     <form method="post" action="/hr/settings/debit-lock" class="design-create stack">
       <input type="hidden" name="csrf_token" value="{{ csrf }}">

@@ -50,6 +50,7 @@ def run_scheduled_accruals() -> tuple[int, bool]:
             total = 0
             total += apply_lock_balance_writeoffs(db, now)
             if _credit_accrual_due(db, now):
+                total += apply_lock_balance_restores(db, now)
                 total += apply_daily_accruals(db, now)
                 total += apply_weekly_accruals(db, now)
                 total += apply_monthly_accruals(db, now)
@@ -105,6 +106,81 @@ def apply_lock_balance_writeoffs(db: Session, now: datetime | None = None) -> in
     if done:
         print(
             f"Teams Bonus: пауза — списание остатка {done} частей ({marker})",
+            flush=True,
+        )
+    return done
+
+
+def apply_lock_balance_restores(db: Session, now: datetime | None = None) -> int:
+    """После паузы возвращает остаток картам без daily/weekly/monthly автоначисления.
+
+    Сумма берётся из burn «Пауза: списание остатка …». Карты с автоначислением
+    восстанавливаются через обычный догон к номиналу.
+    """
+    from bonus.app_settings import get_app_settings
+    from bonus.debit_lock import (
+        lock_balance_restore_marker,
+        lock_balance_writeoff_marker,
+        lock_catchup_due,
+        lock_window_active,
+    )
+    from bonus.services import credit_certificate
+
+    moment = now or datetime.now(MSK)
+    row = get_app_settings(db)
+    if lock_window_active(row) or not lock_catchup_due(db, moment):
+        return 0
+    writeoff_marker = lock_balance_writeoff_marker(row)
+    restore_marker = lock_balance_restore_marker(row)
+    burns = list(
+        db.scalars(
+            select(Transaction).where(
+                Transaction.tx_type == TxType.burn,
+                Transaction.comment == writeoff_marker,
+                Transaction.amount > 0,
+            )
+        ).all()
+    )
+    done = 0
+    for burn in burns:
+        if _has_restore_for_burn(db, burn, restore_marker):
+            continue
+        certificate = db.get(Certificate, burn.certificate_id)
+        if certificate is None or certificate.status != CertificateStatus.active:
+            continue
+        if certificate.is_deleted:
+            continue
+        part = None
+        if burn.part_id is not None:
+            part = db.get(CertificatePart, burn.part_id)
+        if part is not None and _part_has_scheduled_accrual(part):
+            continue
+        try:
+            credit_certificate(
+                db,
+                certificate,
+                None,
+                burn.amount,
+                restore_marker,
+                grow_nominal=False,
+                part_id=burn.part_id,
+            )
+        except BonusError as exc:
+            logger.warning(
+                "Пауза: восстановление %s пропущено: %s",
+                certificate.public_number,
+                exc.message,
+            )
+            continue
+        done += 1
+        logger.info(
+            "Пауза: восстановление остатка %s · %s коп.",
+            certificate.public_number,
+            burn.amount,
+        )
+    if done:
+        print(
+            f"Teams Bonus: пауза — восстановление остатка {done} ({restore_marker})",
             flush=True,
         )
     return done
@@ -357,6 +433,41 @@ def _parts_with_positive_balance(
         .order_by(CertificatePart.id)
     ).all()
     return [(part, certificate) for part, certificate in rows]
+
+
+def _part_has_scheduled_accrual(part: CertificatePart) -> bool:
+    """Часть с автоначислением — после паузы её поднимает daily/weekly/monthly."""
+    return part.accrual_period in {
+        AccrualPeriod.daily,
+        AccrualPeriod.weekly,
+        AccrualPeriod.monthly,
+    }
+
+
+def _has_restore_for_burn(
+    db: Session,
+    burn: Transaction,
+    restore_marker: str,
+) -> bool:
+    """Уже есть credit восстановления для этого burn."""
+    if burn.part_id is not None:
+        found = db.scalar(
+            select(Transaction.id).where(
+                Transaction.certificate_id == burn.certificate_id,
+                Transaction.part_id == burn.part_id,
+                Transaction.tx_type == TxType.credit,
+                Transaction.comment == restore_marker,
+            )
+        )
+        return found is not None
+    found = db.scalar(
+        select(Transaction.id).where(
+            Transaction.certificate_id == burn.certificate_id,
+            Transaction.tx_type == TxType.credit,
+            Transaction.comment == restore_marker,
+        )
+    )
+    return found is not None
 
 
 def _credit_accrual_due(db: Session, now: datetime) -> bool:
