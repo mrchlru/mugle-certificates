@@ -236,13 +236,12 @@ def _temp_locked(db: Session, certificate: Certificate) -> bool:
 
 def _render_card_lock(request: Request):
     """Экран без карты: временная блокировка."""
-    from bonus.debit_lock import card_lock_page_text, card_lock_page_title
+    from bonus.debit_lock import card_lock_page_title
 
     return render(
         request,
         "card_lock.html",
         lock_title=card_lock_page_title(),
-        lock_text=card_lock_page_text(),
     )
 
 

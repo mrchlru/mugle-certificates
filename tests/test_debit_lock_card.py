@@ -67,8 +67,8 @@ def test_locked_card_link_hides_card_and_spasibo(client: TestClient) -> None:
 
     page = client.get(f"/c/{token}")
     assert page.status_code == 200
-    assert "Карты временно заблокированы" in page.text
-    assert "Ими пользоваться не получится" in page.text
+    assert "Карта временно заблокирована" in page.text
+    assert "пользоваться не получится" not in page.text
     assert "wallet-card" not in page.text
     assert public_number not in page.text
 
