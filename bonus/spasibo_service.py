@@ -135,6 +135,10 @@ def resolve_certificate_for_spasibo(db: Session, spasibo_user_id: str) -> Certif
     eligible, _ = _certificate_eligible(db, certificate)
     if not eligible:
         return None
+    from bonus.debit_lock import certificate_debit_locked
+
+    if certificate_debit_locked(db, certificate):
+        return None
     return certificate
 
 

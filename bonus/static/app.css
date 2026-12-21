@@ -3257,6 +3257,62 @@ body.partners-dialog-open {
   background: #fce8e6;
 }
 
+.card-lock-wrap {
+  width: min(420px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 0;
+  min-height: calc(100dvh - 8px);
+  display: flex;
+  align-items: center;
+}
+
+.card-lock {
+  position: relative;
+  width: 100%;
+  text-align: center;
+  padding: 48px 20px 40px;
+  animation: card-lock-in 0.35s ease-out both;
+}
+
+.card-lock-glow {
+  position: absolute;
+  inset: 8% 12% auto;
+  height: 180px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(3, 153, 128, 0.18), transparent 70%);
+  pointer-events: none;
+}
+
+.card-lock-logo {
+  position: relative;
+  display: block;
+  margin: 0 auto 18px;
+}
+
+.card-lock h1 {
+  position: relative;
+  margin: 8px 0 0;
+  font-size: clamp(28px, 7vw, 36px);
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+
+.card-lock .lede {
+  position: relative;
+  margin: 14px 0 0;
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+@keyframes card-lock-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-lock { animation: none; }
+}
+
 .kassy-lock.is-locked:hover {
   background: #f9d3cf;
 }

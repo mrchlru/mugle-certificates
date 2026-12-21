@@ -30,6 +30,11 @@ def desk(
         if certificate is None:
             flash(request, "Сертификат не найден. Проверьте код.", "bad")
             return RedirectResponse("/desk", status_code=303)
+        from bonus.debit_lock import certificate_debit_locked, debit_lock_error_message
+
+        if certificate_debit_locked(db, certificate):
+            flash(request, debit_lock_error_message(), "bad")
+            return RedirectResponse("/desk", status_code=303)
         return RedirectResponse(f"/m/{certificate.token}", status_code=303)
     return render(request, "desk.html", recent=recent_debits(db, user))
 
@@ -47,6 +52,19 @@ def debit_form(
     if certificate is None:
         flash(request, "Сертификат не найден", "bad")
         return RedirectResponse("/desk", status_code=303)
+    from bonus.debit_lock import (
+        card_lock_page_text,
+        card_lock_page_title,
+        certificate_debit_locked,
+    )
+
+    if certificate_debit_locked(db, certificate):
+        return render(
+            request,
+            "card_lock.html",
+            lock_title=card_lock_page_title(),
+            lock_text=card_lock_page_text(),
+        )
     card = load_card(db, certificate, public_base(request), user)
     return render(request, "debit.html", card=card, token=certificate.token, done_id=done)
 

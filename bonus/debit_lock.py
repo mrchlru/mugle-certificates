@@ -224,8 +224,18 @@ def debit_lock_status_label(db: Session) -> str:
 
 
 def debit_lock_error_message() -> str:
-    """Текст ошибки для кассы / desk."""
-    return "Списание временно недоступно (период блокировки)"
+    """Текст ошибки для кассы / desk / iiko."""
+    return "Карты временно заблокированы, ими пользоваться не получится"
+
+
+def card_lock_page_title() -> str:
+    """Заголовок экрана временной блокировки карты."""
+    return "Карты временно заблокированы"
+
+
+def card_lock_page_text() -> str:
+    """Подзаголовок экрана временной блокировки карты."""
+    return "Ими пользоваться не получится."
 
 
 def _certificate_in_lock_scope(

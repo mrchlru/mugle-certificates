@@ -48,7 +48,7 @@ def test_debit_lock_blocks_matching_segment() -> None:
     assert certificate_debit_locked(db, cert) is True
     with pytest.raises(BonusError) as exc:
         debit_certificate(db, cert, manager, 1000, "тест")
-    assert "блокировки" in exc.value.message.lower() or "недоступно" in exc.value.message.lower()
+    assert "заблокирован" in exc.value.message.lower()
     set_certificate_debit_lock_exempt(db, cert, exempt=True)
     assert certificate_debit_locked(db, cert) is False
     debit_certificate(db, cert, manager, 1000, "тест")
@@ -113,4 +113,4 @@ def test_debit_lock_template_covers_segment_without_template_id() -> None:
     assert certificate_debit_locked(db, cert) is True
     with pytest.raises(BonusError) as exc:
         debit_certificate(db, cert, manager, 1000, "тест")
-    assert "блокировки" in exc.value.message.lower() or "недоступно" in exc.value.message.lower()
+    assert "заблокирован" in exc.value.message.lower()

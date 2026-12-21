@@ -41,7 +41,7 @@ def certificate_wallet_visible(db: Session, certificate: Certificate) -> bool:
         return False
     if not bool(getattr(certificate, "wallet_allowed", False)):
         return False
-    if _unavailable(certificate):
+    if _unavailable(db, certificate):
         return False
     return True
 
@@ -272,12 +272,16 @@ def revoke_wallet_pass(db: Session, certificate: Certificate) -> None:
     delete_cached_pkpass(certificate.id)
 
 
-def _unavailable(certificate: Certificate) -> bool:
+def _unavailable(db: Session, certificate: Certificate) -> bool:
     if certificate.is_deleted:
         return True
     if certificate.status == CertificateStatus.blocked:
         return True
     if certificate.expires_on is not None and certificate.expires_on < today_msk():
+        return True
+    from bonus.debit_lock import certificate_debit_locked
+
+    if certificate_debit_locked(db, certificate):
         return True
     return False
 
