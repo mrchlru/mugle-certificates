@@ -119,7 +119,7 @@ def test_after_lock_restores_balance_without_accrual() -> None:
         template_ids=[],
         segment_ids=[segment.id],
     )
-    moment = datetime.now(MSK).replace(hour=12, minute=0, second=0, microsecond=0)
+    moment = datetime.now(MSK)
     restored = apply_lock_balance_restores(db, moment)
     assert restored == 1
     db.refresh(part)

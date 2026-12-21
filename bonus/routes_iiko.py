@@ -189,15 +189,15 @@ def iiko_lookup(
     from bonus.models import CertificateStatus
     from bonus.values import format_money, today_msk
 
-    from bonus.debit_lock import certificate_debit_locked
+    from bonus.debit_lock import certificate_debit_locked, debit_lock_error_message
 
+    if certificate_debit_locked(db, certificate):
+        raise HTTPException(status_code=403, detail=debit_lock_error_message())
     expired = certificate.expires_on is not None and certificate.expires_on < today_msk()
-    locked = certificate_debit_locked(db, certificate)
     can_spend = (
         certificate.status == CertificateStatus.active
         and certificate.balance > 0
         and not expired
-        and not locked
     )
     return LookupResponse(
         public_number=certificate.public_number,

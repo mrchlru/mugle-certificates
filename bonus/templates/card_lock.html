@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ lock_title|default('Карты временно заблокированы') }}{% endblock %}
+{% block header %}{% endblock %}
+{% block main_class %}card-lock-wrap{% endblock %}
+{% block content %}
+<section class="card-lock" role="status">
+  <div class="card-lock-glow" aria-hidden="true"></div>
+  <img class="card-lock-logo" src="/static/logo-teams.png" alt="Teams Bonus" width="72" height="72">
+  <p class="eyebrow">Teams Bonus</p>
+  <h1>{{ lock_title|default('Карты временно заблокированы') }}</h1>
+  <p class="lede">{{ lock_text|default('Ими пользоваться не получится.') }}</p>
+</section>
+{% endblock %}

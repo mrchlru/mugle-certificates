@@ -29,7 +29,7 @@ from sqlalchemy import select
 
 logger = logging.getLogger("bonus.wallet_route")
 from bonus.partners import partner_cities
-from bonus.present import HISTORY_PAGE_SIZE, TxView, load_card, load_cards, load_history_page
+from bonus.present import HISTORY_PAGE_SIZE, TxView, load_card, load_history_page
 from bonus.services import find_certificate, repair_iiko_part_balance_drift
 from bonus.values import today_msk
 from bonus.weekdays import WEEKDAY_CHOICES
@@ -72,7 +72,20 @@ def _wallet_ui(db: Session, certificate: Certificate, base: str) -> dict:
 @router.get("/card")
 def card(request: Request, db: Session = Depends(get_db), user: User = Depends(require(Role.employee))):
     """Показывает сертификаты того, кто вошёл."""
-    cards = load_cards(db, user.id, public_base(request), user)
+    certificates = list(
+        db.scalars(
+            select(Certificate)
+            .where(
+                Certificate.holder_id == user.id,
+                Certificate.is_deleted.is_(False),
+            )
+            .order_by(Certificate.id.desc())
+        ).all()
+    )
+    visible = [item for item in certificates if not _temp_locked(db, item)]
+    if certificates and not visible:
+        return _render_card_lock(request)
+    cards = [load_card(db, item, public_base(request), user) for item in visible]
     return render(request, "card.html", cards=cards, **_card_page_extras())
 
 
@@ -87,6 +100,8 @@ def public_certificate_history(
     """HTML-порция истории для ленивой подгрузки на карточке."""
     certificate = find_certificate(db, token)
     if certificate is None or _unavailable_reason(certificate) is not None:
+        return Response(status_code=404)
+    if _temp_locked(db, certificate):
         return Response(status_code=404)
     before_id = _parse_before(before)
     if before_id is None:
@@ -115,6 +130,8 @@ def public_certificate(token: str, request: Request, db: Session = Depends(get_d
     certificate = find_certificate(db, token)
     if certificate is None:
         return render(request, "missing.html", status_code=404)
+    if _temp_locked(db, certificate):
+        return _render_card_lock(request)
     if repair_iiko_part_balance_drift(db, certificate):
         db.commit()
         db.refresh(certificate)
@@ -210,6 +227,25 @@ def _certificate_expired(certificate: Certificate) -> bool:
     return _unavailable_reason(certificate) is not None
 
 
+def _temp_locked(db: Session, certificate: Certificate) -> bool:
+    """Карта в активном периоде временной блокировки списаний."""
+    from bonus.debit_lock import certificate_debit_locked
+
+    return certificate_debit_locked(db, certificate)
+
+
+def _render_card_lock(request: Request):
+    """Экран без карты: временная блокировка."""
+    from bonus.debit_lock import card_lock_page_text, card_lock_page_title
+
+    return render(
+        request,
+        "card_lock.html",
+        lock_title=card_lock_page_title(),
+        lock_text=card_lock_page_text(),
+    )
+
+
 def _empty_wallet_ui() -> dict:
     """Скрывает кнопки кошелька на экране истёкшей карты."""
     return {
@@ -234,6 +270,8 @@ def public_wallet_pass(token: str, request: Request, db: Session = Depends(get_d
         .options(joinedload(Certificate.holder), joinedload(Certificate.segment))
     )
     if certificate is None:
+        return Response(status_code=404)
+    if _temp_locked(db, certificate):
         return Response(status_code=404)
     base = public_base(request)
     try:
@@ -273,6 +311,8 @@ def public_wallet_pkpass_file(token: str, request: Request, db: Session = Depend
         .options(joinedload(Certificate.holder), joinedload(Certificate.segment))
     )
     if certificate is None:
+        return Response(status_code=404)
+    if _temp_locked(db, certificate):
         return Response(status_code=404)
     base = public_base(request)
     try:
@@ -346,6 +386,8 @@ def mark_gift_opened(token: str, db: Session = Depends(get_db)):
     certificate = find_certificate(db, token)
     if certificate is None:
         return JSONResponse({"ok": False}, status_code=404)
+    if _temp_locked(db, certificate):
+        return JSONResponse({"ok": False}, status_code=404)
     changed = False
     if getattr(certificate, "unwrap_pending", False):
         certificate.unwrap_pending = False
@@ -364,7 +406,7 @@ def apple_wallet_pkpass(token: str, request: Request, db: Session = Depends(get_
     certificate = find_certificate(db, token)
     if certificate is None:
         return render(request, "missing.html", status_code=404)
-    if _certificate_expired(certificate):
+    if _temp_locked(db, certificate) or _certificate_expired(certificate):
         return RedirectResponse(f"/c/{certificate.token}", status_code=302)
     if not certificate_shows_wallet_buttons(db, certificate) or not apple_wallet_enabled():
         return render(request, "missing.html", status_code=404)
