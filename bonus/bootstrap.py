@@ -10,7 +10,13 @@ from bonus.config import Settings
 from bonus.db import open_session
 from bonus.models import Role, User
 from bonus.security import hash_password
-from bonus.services import IssueDraft, apply_due_expiries, debit_certificate, issue_certificate
+from bonus.services import (
+    IssueDraft,
+    apply_due_expiries,
+    debit_certificate,
+    issue_certificate,
+    repair_barter_nominals,
+)
 from bonus.storage import s3_enabled
 
 
@@ -38,6 +44,12 @@ def bootstrap(settings: Settings) -> None:
         ensure_default_segments(db)
         optimize_existing_templates(db)
         apply_due_expiries(db)
+        repaired = repair_barter_nominals(db)
+        if repaired:
+            print(
+                f"Teams Bonus: номинал бартера пересчитан у {repaired} карт",
+                flush=True,
+            )
         _ensure_admin(db, settings)
         has_hr = db.scalar(select(User.id).where(User.role == Role.hr).limit(1))
         if has_hr is not None:
