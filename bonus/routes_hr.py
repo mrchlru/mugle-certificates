@@ -660,6 +660,75 @@ def settings_page(
     return _render_settings(request, db)
 
 
+@router.post("/hr/settings/admin-gate")
+def settings_admin_gate(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin)),
+    csrf_token: str = Form(""),
+    enabled: str = Form("0"),
+):
+    """Включает вход по ссылке с датой или возвращает классические адреса."""
+    from bonus.admin_gate import attach_gate_cookie, set_admin_gate_enabled
+
+    try:
+        guard_csrf(request, csrf_token)
+    except BonusError as exc:
+        flash(request, exc.message, "bad")
+        return RedirectResponse("/hr/settings#admin-gate", status_code=303)
+    turned_on = enabled == "1"
+    set_admin_gate_enabled(db, turned_on)
+    write_audit(
+        db,
+        actor=user,
+        action=AuditAction.admin_gate,
+        summary="Вход по ссылке с датой включён" if turned_on else "Классический вход возвращён",
+        target_type="settings",
+        target_id=1,
+    )
+    flash(
+        request,
+        "Ссылка с датой подключена" if turned_on else "Классический вход снова открыт",
+    )
+    response = RedirectResponse("/hr/settings#admin-gate", status_code=303)
+    if turned_on:
+        attach_gate_cookie(response)
+    return response
+
+
+@router.post("/hr/settings/kassy-cut")
+def settings_kassy_cut(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require(Role.admin)),
+    csrf_token: str = Form(""),
+    enabled: str = Form("0"),
+):
+    """Полностью обрывает или возвращает связь касс с сервером."""
+    from bonus.admin_gate import set_kassy_cut_enabled
+
+    try:
+        guard_csrf(request, csrf_token)
+    except BonusError as exc:
+        flash(request, exc.message, "bad")
+        return RedirectResponse("/hr/settings#kassy-cut", status_code=303)
+    turned_on = enabled == "1"
+    set_kassy_cut_enabled(db, turned_on)
+    write_audit(
+        db,
+        actor=user,
+        action=AuditAction.kassy_cut,
+        summary="Связь с кассами оборвана" if turned_on else "Связь с кассами возвращена",
+        target_type="settings",
+        target_id=1,
+    )
+    flash(
+        request,
+        "Кассы больше не достучатся до сервера" if turned_on else "Кассы снова на связи",
+    )
+    return RedirectResponse("/hr/settings#kassy-cut", status_code=303)
+
+
 @router.post("/hr/settings/wallet-pilot")
 def settings_wallet_pilot(
     request: Request,
@@ -2538,8 +2607,19 @@ def _render_settings(request: Request, db: Session, **extra):
         blocked_logins=list_blocked_attempts(db),
         accrual_diag=daily_accrual_diagnostic(db),
         wallet_provider_diag=wallet_provider_diagnostics(db),
+        admin_gate_enabled=bool(getattr(settings_row, "admin_gate_enabled", False)),
+        admin_gate_url=_admin_gate_url(request),
+        kassy_cut_enabled=bool(getattr(settings_row, "kassy_cut_enabled", False)),
         **extra,
     )
+
+
+def _admin_gate_url(request: Request) -> str:
+    """Ссылка входа с датой для страницы настроек."""
+    from bonus.admin_gate import gate_url
+    from bonus.http import public_base
+
+    return gate_url(public_base(request))
 
 
 def _export_filters_from_request(request: Request):

@@ -7,7 +7,49 @@
     <p class="muted">Только для главного администратора.</p>
   </header>
 
-  <section class="design-panel design-wallet-settings" id="cards-export">
+  <section class="design-panel design-wallet-settings" id="admin-gate">
+    <header class="design-panel-head">
+      <h2>Вход в админку</h2>
+    </header>
+    <p class="muted design-hint">
+      Ссылка для входа: <a href="{{ admin_gate_url }}">{{ admin_gate_url }}</a>
+    </p>
+    {% if admin_gate_enabled %}
+      <p class="muted design-hint">Сейчас открываются эта ссылка и карточки. Остальные адреса админки обрывают соединение, пока ссылку не открыли.</p>
+      <form method="post" action="/hr/settings/admin-gate" class="design-create">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <input type="hidden" name="enabled" value="0">
+        <button class="btn" type="submit">Вернуть классический вход</button>
+      </form>
+    {% else %}
+      <p class="muted design-hint">Сейчас работает обычный вход.</p>
+      <form method="post" action="/hr/settings/admin-gate" class="design-create">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <input type="hidden" name="enabled" value="1">
+        <button class="btn" type="submit">Подключить ссылку с датой</button>
+      </form>
+    {% endif %}
+  </section>
+
+  <section class="design-panel design-wallet-settings" id="kassy-cut" style="margin-top: 20px;">
+    <header class="design-panel-head">
+      <h2>Связь с кассами</h2>
+    </header>
+    <p class="muted design-hint">
+      Пока флажок включён, кассы не достучатся до сервера: проверка карты, списание и пульс обрываются.
+    </p>
+    <form method="post" action="/hr/settings/kassy-cut" class="design-create">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label class="switch">
+        <input type="checkbox" name="enabled" value="1" {% if kassy_cut_enabled %}checked{% endif %}>
+        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+        <span class="switch-copy">Оборвать связь с кассами</span>
+      </label>
+      <button class="btn" type="submit">Сохранить</button>
+    </form>
+  </section>
+
+  <section class="design-panel design-wallet-settings" id="cards-export" style="margin-top: 20px;">
     <header class="design-panel-head">
       <h2>Выгрузка всех карт</h2>
     </header>

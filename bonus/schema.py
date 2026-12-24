@@ -275,6 +275,14 @@ def ensure_schema(engine: Engine) -> None:
             statements.append(
                 "ALTER TABLE app_settings ADD COLUMN debit_lock_segment_ids VARCHAR(500) DEFAULT ''"
             )
+        if "admin_gate_enabled" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN admin_gate_enabled BOOLEAN DEFAULT FALSE"
+            )
+        if "kassy_cut_enabled" not in settings_cols:
+            statements.append(
+                "ALTER TABLE app_settings ADD COLUMN kassy_cut_enabled BOOLEAN DEFAULT FALSE"
+            )
         if "commercial_pos_sale_enabled" not in settings_cols:
             statements.append(
                 "ALTER TABLE app_settings ADD COLUMN commercial_pos_sale_enabled BOOLEAN DEFAULT FALSE"

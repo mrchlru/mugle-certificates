@@ -1,3 +1,3 @@
 """Teams Bonus — корпоративные сертификаты (замена Statix Bonus)."""
 
-__version__ = "1.2.115-card-lock"
+__version__ = "1.2.116-admin-gate"

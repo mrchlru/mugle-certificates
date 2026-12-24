@@ -13,6 +13,7 @@ from starlette.responses import Response
 from starlette.types import Scope
 
 from bonus import __version__
+from bonus.admin_gate import AdminGateMiddleware
 from bonus.accrual import accrual_worker
 from bonus.bootstrap import bootstrap
 from bonus.config import get_settings
@@ -71,6 +72,7 @@ def create_app() -> FastAPI:
         same_site="lax",
         https_only=settings.https_only,
     )
+    app.add_middleware(AdminGateMiddleware)
     app.mount("/static", StaticFiles(directory=str(PACKAGE_DIR / "static")), name="static")
     app.mount("/media", CachedStaticFiles(directory=str(uploads)), name="media")
     app.include_router(auth_router)

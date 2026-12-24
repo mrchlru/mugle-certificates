@@ -59,6 +59,8 @@ _ACTION_LABELS: dict[str, str] = {
     AuditAction.wallet_issue.value: "Wallet: выдача pass",
     AuditAction.wallet_provider_quota.value: "Wallet: квота провайдера",
     AuditAction.wallet_settings.value: "Wallet: настройки",
+    AuditAction.admin_gate.value: "Вход в админку по ссылке",
+    AuditAction.kassy_cut.value: "Обрыв связи с кассами",
 }
 
 
