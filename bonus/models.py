@@ -67,6 +67,8 @@ class AuditAction(str, enum.Enum):
     wallet_issue = "wallet_issue"
     wallet_provider_quota = "wallet_provider_quota"
     wallet_settings = "wallet_settings"
+    admin_gate = "admin_gate"
+    kassy_cut = "kassy_cut"
 
 
 class CertificateStatus(str, enum.Enum):
@@ -334,6 +336,10 @@ class AppSettings(Base):
     debit_lock_segment_ids: Mapped[str] = mapped_column(
         String(500), default="", server_default=""
     )
+    # Вход в админку только по ссылке с датой; карточки остаются открытыми.
+    admin_gate_enabled: Mapped[bool] = mapped_column(default=False, server_default="0")
+    # Полный обрыв запросов касс к /api/iiko и /api/commercial.
+    kassy_cut_enabled: Mapped[bool] = mapped_column(default=False, server_default="0")
 
 
 class IikoTerminal(Base):

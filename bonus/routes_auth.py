@@ -41,6 +41,15 @@ def _current(request: Request, db: Session = Depends(get_db)) -> User:
     return user
 
 
+@router.get("/24122026")
+@router.get("/login/24122026")
+def login_gate() -> RedirectResponse:
+    """Открывает обычный вход по общей ссылке с датой и запоминает браузер."""
+    from bonus.admin_gate import open_gate_redirect
+
+    return open_gate_redirect()
+
+
 @router.get("/login")
 def login_form(request: Request, db: Session = Depends(get_db), next: str = "/"):
     """Страница входа. Уже вошедшего отправляет в его раздел."""
