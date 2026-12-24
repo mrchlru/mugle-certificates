@@ -11,7 +11,13 @@ from bonus.models import AuditAction, User
 from bonus.present import load_card, recent_debits
 from bonus.roles import DESK_ROLES
 from bonus.security import flash, safe_next
-from bonus.services import BonusError, debit_certificate, find_certificate, undo_debit
+from bonus.services import (
+    BonusError,
+    certificate_day_block_message,
+    debit_certificate,
+    find_certificate,
+    undo_debit,
+)
 from bonus.values import format_money
 
 router = APIRouter()
@@ -61,7 +67,14 @@ def debit_form(
             lock_title=card_lock_page_title(),
         )
     card = load_card(db, certificate, public_base(request), user)
-    return render(request, "debit.html", card=card, token=certificate.token, done_id=done)
+    return render(
+        request,
+        "debit.html",
+        card=card,
+        token=certificate.token,
+        done_id=done,
+        day_block=certificate_day_block_message(db, certificate),
+    )
 
 
 @router.post("/m/{token}")
@@ -94,6 +107,7 @@ def debit_submit(
             error=exc.message,
             amount=amount,
             comment=comment,
+            day_block=certificate_day_block_message(db, certificate),
         )
     return RedirectResponse(f"/m/{certificate.token}?done={tx.id}", status_code=303)
 

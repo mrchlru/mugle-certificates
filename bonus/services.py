@@ -1992,6 +1992,24 @@ def _opening_amounts(nominal: int | None, balance: int | None) -> tuple[int, int
     return nominal, balance
 
 
+def _day_block_message(
+    certificate: Certificate,
+    parts: list[CertificatePart] | None,
+) -> str | None:
+    """Сообщение, если сегодня списание с карты закрыто по дням недели."""
+    from bonus.weekdays import allows_weekday, days_label
+
+    today = today_msk().isoweekday()
+    if parts:
+        primary = min(parts, key=lambda part: (part.sort_order, part.id))
+        mask = primary.use_days
+    else:
+        mask = certificate.use_days
+    if allows_weekday(mask, today):
+        return None
+    return f"Карта сегодня не действует. Дни использования: {days_label(mask)}"
+
+
 def _ensure_can_debit(
     certificate: Certificate,
     amount: int,
@@ -2000,8 +2018,6 @@ def _ensure_can_debit(
     enforce_weekdays: bool = True,
     db: Session | None = None,
 ) -> None:
-    from bonus.weekdays import allows_weekday, days_label
-
     if amount <= 0:
         raise BonusError("Сумма списания должна быть больше нуля")
     if certificate.status != CertificateStatus.active:
@@ -2013,24 +2029,14 @@ def _ensure_can_debit(
 
         if certificate_debit_locked(db, certificate):
             raise BonusError(debit_lock_error_message())
+    if enforce_weekdays:
+        day_block = _day_block_message(certificate, parts)
+        if day_block is not None:
+            raise BonusError(day_block)
     if parts is not None:
-        if enforce_weekdays and parts:
-            primary = min(parts, key=lambda part: (part.sort_order, part.id))
-            if not allows_weekday(primary.use_days, today_msk().isoweekday()):
-                raise BonusError(
-                    "Карта сегодня не действует. Дни использования: "
-                    f"{days_label(primary.use_days)}"
-                )
         # После проверки дней основной части суммируем остатки всех частей.
         spendable = available_balance(parts, enforce_weekdays=False)
     else:
-        if enforce_weekdays and not allows_weekday(
-            certificate.use_days, today_msk().isoweekday()
-        ):
-            raise BonusError(
-                "Карта сегодня не действует. Дни использования: "
-                f"{days_label(certificate.use_days)}"
-            )
         spendable = certificate.balance
     if spendable < amount:
         raise BonusError("На сертификате меньше бонусов, чем вы списываете")
@@ -2297,6 +2303,12 @@ def lookup_for_iiko(db: Session, code: str) -> Certificate:
     return certificate
 
 
+def certificate_day_block_message(db: Session, certificate: Certificate) -> str | None:
+    """Текст отказа, если сегодня картой нельзя платить. Иначе None."""
+    parts = list_parts(db, certificate.id)
+    return _day_block_message(certificate, parts or None)
+
+
 def debit_for_iiko(
     db: Session,
     certificate: Certificate,
@@ -2338,6 +2350,9 @@ def debit_for_iiko(
 
     if certificate_debit_locked(db, certificate):
         raise BonusError(debit_lock_error_message())
+    day_block = certificate_day_block_message(db, certificate)
+    if day_block is not None:
+        raise BonusError(day_block)
     if amount <= 0:
         raise BonusError("Сумма списания должна быть больше нуля")
     parts = list_parts(db, certificate.id)

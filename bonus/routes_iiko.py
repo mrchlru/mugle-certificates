@@ -28,6 +28,7 @@ from bonus.iiko_monitor import (
 from bonus.services import (
     BonusError,
     IikoDebitResult,
+    certificate_day_block_message,
     debit_for_iiko,
     lookup_for_iiko,
     refund_for_iiko,
@@ -193,6 +194,9 @@ def iiko_lookup(
 
     if certificate_debit_locked(db, certificate):
         raise HTTPException(status_code=403, detail=debit_lock_error_message())
+    day_block = certificate_day_block_message(db, certificate)
+    if day_block is not None:
+        raise HTTPException(status_code=403, detail=day_block)
     expired = certificate.expires_on is not None and certificate.expires_on < today_msk()
     can_spend = (
         certificate.status == CertificateStatus.active
