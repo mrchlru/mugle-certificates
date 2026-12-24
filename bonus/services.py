@@ -7,6 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from bonus.ledger import LedgerSheet
 from bonus.models import (
     AccrualPeriod,
     CardTemplate,
@@ -452,6 +453,7 @@ def undo_credit(db: Session, tx_id: int, actor: User, reason: str) -> Transactio
         reversal_of_id=tx.id,
         part_id=tx.part_id,
     )
+    _sync_barter_nominal_from_journal(db, certificate)
     try:
         db.commit()
     except IntegrityError as exc:
@@ -461,6 +463,26 @@ def undo_credit(db: Session, tx_id: int, actor: User, reason: str) -> Transactio
     db.refresh(certificate)
     _sync_usage(db, certificate)
     return reversal
+
+
+def repair_barter_nominals(db: Session) -> int:
+    """Пересчитывает номинал бартерных карт и ставит изменившиеся в очередь Sheets."""
+    cards = list(
+        db.scalars(
+            select(Certificate).where(Certificate.ledger_sheet == LedgerSheet.barter.value)
+        ).all()
+    )
+    changed_ids: list[int] = []
+    for certificate in cards:
+        if _sync_barter_nominal_from_journal(db, certificate):
+            changed_ids.append(certificate.id)
+    if not changed_ids:
+        return 0
+    db.commit()
+    from bonus.sheets_queue import enqueue_certificate_ids
+
+    enqueue_certificate_ids(db, changed_ids)
+    return len(changed_ids)
 
 
 def reset_part_balance(db: Session, part: CertificatePart, comment: str) -> None:
@@ -705,6 +727,7 @@ def credit_certificate(
 
     Автоначисление по сегменту обычно задаёт лимит отдельно; интеграции вроде Спасибо
     могут оставлять ``grow_nominal=True``, чтобы отражать входящий объём.
+    Для бартера номинал всегда пересчитывается по журналу: выпуск плюс живые начисления.
     """
     if amount <= 0:
         raise BonusError("Сумма начисления должна быть больше нуля")
@@ -750,6 +773,7 @@ def credit_certificate(
         comment=text[:300],
         part_id=None if target is None else target.id,
     )
+    _sync_barter_nominal_from_journal(db, certificate)
     if commit:
         db.commit()
         db.refresh(tx)
@@ -2031,6 +2055,87 @@ def _ensure_can_undo_credit(db: Session, tx: Transaction, actor: User) -> None:
         raise BonusError("Нельзя отменить служебную проводку")
     if _is_reversed(db, tx.id):
         raise BonusError("Это начисление уже отменено")
+
+
+def _sync_barter_nominal_from_journal(db: Session, certificate: Certificate) -> bool:
+    """Для бартера номинал = выпуск + неотменённые начисления. True, если сумма изменилась."""
+    if (certificate.ledger_sheet or "").strip() != LedgerSheet.barter.value:
+        return False
+    face = _barter_face_nominal(db, certificate)
+    if _barter_nominal_matches(db, certificate, face):
+        return False
+    _write_barter_nominal(db, certificate, face)
+    db.refresh(certificate)
+    return True
+
+
+def _barter_nominal_matches(db: Session, certificate: Certificate, face: int) -> bool:
+    """Совпадает ли текущий номинал карты и её частей с суммой по журналу."""
+    if max(0, int(certificate.nominal or 0)) != face:
+        return False
+    parts = list_parts(db, certificate.id)
+    if len(parts) == 1:
+        return max(0, int(parts[0].nominal or 0)) == face
+    return True
+
+
+def _barter_face_nominal(db: Session, certificate: Certificate) -> int:
+    """Считает сумму сертификата бартерной карты по журналу."""
+    credits = _barter_live_credit_total(db, certificate.id)
+    issued = db.scalar(
+        select(Transaction.amount)
+        .where(
+            Transaction.certificate_id == certificate.id,
+            Transaction.tx_type == TxType.issue,
+        )
+        .order_by(Transaction.id)
+        .limit(1)
+    )
+    if issued is not None:
+        return max(0, int(issued)) + credits
+    return max(0, int(certificate.nominal or 0))
+
+
+def _barter_live_credit_total(db: Session, certificate_id: int) -> int:
+    """Сумма неотменённых начислений, которые увеличивают номинал бартера."""
+    credits = list(
+        db.scalars(
+            select(Transaction).where(
+                Transaction.certificate_id == certificate_id,
+                Transaction.tx_type == TxType.credit,
+            )
+        ).all()
+    )
+    total = 0
+    for tx in credits:
+        if _is_reversed(db, tx.id):
+            continue
+        if _barter_credit_skips_nominal(tx.comment):
+            continue
+        total += max(0, int(tx.amount or 0))
+    return total
+
+
+def _barter_credit_skips_nominal(comment: str | None) -> bool:
+    """Восстановление после паузы возвращает остаток и номинал не поднимает."""
+    return (comment or "").strip().startswith("Пауза: восстановление")
+
+
+def _write_barter_nominal(db: Session, certificate: Certificate, face: int) -> None:
+    """Записывает новый номинал бартера в часть и в карту."""
+    amount = max(0, int(face))
+    parts = list_parts(db, certificate.id)
+    if len(parts) == 1:
+        parts[0].nominal = amount
+        db.flush()
+        sync_certificate_totals(db, certificate.id)
+    elif parts:
+        others = sum(max(0, int(part.nominal or 0)) for part in parts[1:])
+        parts[0].nominal = max(0, amount - others)
+        db.flush()
+        sync_certificate_totals(db, certificate.id)
+    certificate.nominal = amount
+    db.flush()
 
 
 def _is_reversed(db: Session, tx_id: int) -> bool:
