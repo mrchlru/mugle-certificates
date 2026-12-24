@@ -16,7 +16,12 @@ from bonus.app_settings import get_app_settings
 from bonus.config import get_settings
 from bonus.models import Certificate, DebitChallenge, DebitChallengeStatus, User
 from bonus.push_provider import PushResult, get_push_provider
-from bonus.services import BonusError, IikoDebitResult, debit_for_iiko
+from bonus.services import (
+    BonusError,
+    IikoDebitResult,
+    certificate_day_block_message,
+    debit_for_iiko,
+)
 
 RESEND_COOLDOWN_SEC = 30
 MAX_SENDS_PER_CHALLENGE = 3
@@ -108,6 +113,10 @@ def handle_iiko_debit(
             order_ref=order_ref,
             cheque_detail=cheque_detail,
         )
+
+    day_block = certificate_day_block_message(db, certificate)
+    if day_block is not None:
+        raise BonusError(day_block)
 
     if challenge_id and code:
         return _confirm_challenge(

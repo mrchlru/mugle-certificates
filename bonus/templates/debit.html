@@ -41,6 +41,8 @@
   <p class="flash bad">Сертификат заблокирован. Списать нельзя.</p>
   {% elif card.balance <= 0 %}
   <p class="flash bad">Бонусы на этом сертификате закончились.</p>
+  {% elif day_block %}
+  <p class="flash bad">{{ day_block }}</p>
   {% else %}
   <p class="flash bad">Срок сертификата истёк.</p>
   {% endif %}
